@@ -1,0 +1,101 @@
+export const FPS = 30;
+export const MAX_FRAMES = 1800;
+
+export type ReviewStatus = 'pending' | 'changes_requested' | 'approved';
+export const STATUS_LABEL: Record<ReviewStatus, string> = {
+  pending: '리뷰 대기',
+  changes_requested: '수정 요청',
+  approved: '승인',
+};
+
+export type ProjectSettings = {
+  allowExternalFeedback: boolean;
+  allowOldVersions: boolean;
+  showTeamFeedback: boolean;
+};
+
+export type View = {
+  id: string;
+  name: string;
+  frameCount: number;
+  width: number;
+  height: number;
+  offset: number;
+  primary: boolean;
+  hasThumb: boolean;
+};
+
+export type Segment = {
+  id: string;
+  motionId: string;
+  mergedFrom: string[];
+  name: string;
+  start: number;
+  end: number;
+  memo: string;
+  color: number;
+};
+
+export type Version = {
+  id: string;
+  number: number;
+  status: ReviewStatus;
+  published: boolean;
+  publishedAt: number | null;
+  createdAt: number;
+  createdBy: string | null;
+  frameCount: number;
+  views: View[];
+  segments: Segment[];
+};
+
+export type Stroke = { color: string; width: number; points: [number, number][] };
+
+export type Feedback = {
+  id: string;
+  versionId: string;
+  viewId: string | null;
+  frame: number | null;
+  motionId: string | null;
+  parentId: string | null;
+  text: string;
+  strokes: Stroke[];
+  author: string;
+  external: boolean;
+  mine: boolean;
+  done: boolean;
+  doneVersionId: string | null;
+  createdAt: number;
+};
+
+export type Reference = {
+  id: string;
+  motionId: string | null;
+  kind: 'youtube' | 'image' | 'link';
+  title: string;
+  url: string;
+  start: number | null;
+  end: number | null;
+  embeddable: boolean;
+};
+
+export type Permissions = {
+  member: boolean;
+  admin: boolean;
+  canUpload: boolean;
+  canComment: boolean;
+  canSetStatus: boolean;
+};
+
+export type WorkPayload = {
+  project: { id: string; name: string; settings: ProjectSettings };
+  work: { id: string; name: string; folderPath: string[] };
+  versions: Version[];
+  feedback: Feedback[];
+  references: Reference[];
+  permissions: Permissions;
+  shareToken: string | null;
+  viewerName: string | null;
+};
+
+export const SEGMENT_COLORS = ['#5b8cff', '#f0a04b', '#4fd1a5', '#e46f9b', '#b18cff', '#f5d04f', '#5ec8e5', '#ff7a6b'];

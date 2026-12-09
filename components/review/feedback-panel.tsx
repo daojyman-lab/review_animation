@@ -1,0 +1,183 @@
+'use client';
+
+import { useMemo, useRef, useState } from 'react';
+import type { Feedback, Segment, Version, WorkPayload } from '@/lib/types';
+import { timeAgo } from '../api';
+import { Avatar } from '../ui';
+import { Check, Pen, Reply, Trash, X } from '../icons';
+import { carriedTodos, orphanTodos, repliesOf, segmentAt, topLevel } from './logic';
+
+type Filter = 'all' | 'open' | 'done';
+
+type Props = {
+  data: WorkPayload;
+  version: Version;
+  frame: number;
+  selectedMotion: string | null;
+  activeId: string | null;
+  onOpen: (item: Feedback) => void;
+  pendingStrokes: number;
+  onClearStrokes: () => void;
+  onToggleDraw: () => void;
+  drawing: boolean;
+  onSubmit: (input: { text: string; scope: 'frame' | 'motion'; parentId?: string }) => Promise<boolean>;
+  onToggleDone: (item: Feedback) => void;
+  onDelete: (item: Feedback) => void;
+  onReassign: (item: Feedback, motionId: string) => void;
+  composerRef: React.RefObject<HTMLTextAreaElement | null>;
+  canReassign: boolean;
+};
+
+export function FeedbackPanel({ data, version, frame, selectedMotion, activeId, onOpen, pendingStrokes, onClearStrokes, onToggleDraw, drawing, onSubmit,
+  onToggleDone, onDelete, onReassign, composerRef, canReassign }: Props) {
+  const [filter, setFilter] = useState<Filter>('all');
+  const [onlyMotion, setOnlyMotion] = useState(false);
+  const [text, setText] = useState('');
+  const [scope, setScope] = useState<'frame' | 'motion'>('frame');
+  const [busy, setBusy] = useState(false);
+  const versionName = (id: string) => `V${data.versions.find((item) => item.id === id)?.number ?? '?'}`;
+  const motionName = (motionId: string | null, source?: Version) => {
+    if (!motionId) return null;
+    for (const v of source ? [source, ...data.versions] : [version, ...data.versions]) {
+      const segment = v.segments.find((item) => item.motionId === motionId || item.mergedFrom.includes(motionId));
+      if (segment) return segment.name;
+    }
+    return null;
+  };
+  const segmentHere = segmentAt(version.segments, frame);
+  const effectiveScope = scope === 'motion' && segmentHere ? 'motion' : 'frame';
+
+  const own = useMemo(() => {
+    const items = topLevel(data.feedback).filter((item) => item.versionId === version.id);
+    const anchor = (item: Feedback) => item.frame ?? version.segments.find((segment) => segment.motionId === item.motionId)?.start ?? 0;
+    return items.sort((a, b) => anchor(a) - anchor(b) || a.createdAt - b.createdAt);
+  }, [data.feedback, version]);
+  const carried = useMemo(() => carriedTodos(data.feedback, data.versions, version), [data.feedback, data.versions, version]);
+  const orphans = useMemo(() => canReassign ? orphanTodos(data.feedback, data.versions, version) : [], [data, version, canReassign]);
+
+  const pass = (item: Feedback) => (filter === 'all' || (filter === 'open' ? !item.done : item.done))
+    && (!onlyMotion || !selectedMotion || item.motionId === selectedMotion || (item.frame !== null && segmentAt(version.segments, item.frame)?.motionId === selectedMotion));
+  const visibleOwn = own.filter(pass);
+  const visibleCarried = carried.filter(pass);
+  const openCount = own.filter((item) => !item.done).length + carried.filter((item) => !item.done).length;
+
+  async function submit() {
+    if (busy) return;
+    if (!text.trim() && pendingStrokes === 0) return;
+    setBusy(true);
+    const ok = await onSubmit({ text, scope: effectiveScope });
+    setBusy(false);
+    if (ok) setText('');
+  }
+
+  return <>
+    <div className="filter-bar">
+      {(['all', 'open', 'done'] as Filter[]).map((value) => <button key={value} className="chip" aria-pressed={filter === value} onClick={() => setFilter(value)}>
+        {value === 'all' ? '전체' : value === 'open' ? `미해결 ${openCount}` : '완료'}</button>)}
+      <span className="spacer" />
+      {selectedMotion && <button className="chip" aria-pressed={onlyMotion} onClick={() => setOnlyMotion(!onlyMotion)}>선택 구간만</button>}
+    </div>
+    <div className="side-scroll">
+      {visibleCarried.length > 0 && <div className="side-section">
+        <h4>이전 버전에서 이어진 할 일 <span className="n">{visibleCarried.length}</span></h4>
+        {visibleCarried.map((item) => <Item key={item.id} item={item} data={data} active={activeId === item.id} onOpen={onOpen} carried
+          originLabel={`${versionName(item.versionId)}${item.frame !== null ? ` · ${item.frame}f` : ''}`} motionLabel={motionName(item.motionId)}
+          reassign={canReassign && version.segments.length > 1 ? { segments: version.segments, onPick: (motionId) => onReassign(item, motionId) } : undefined}
+          onToggleDone={onToggleDone} onDelete={onDelete} onReply={(parentId, value) => onSubmit({ text: value, scope: 'frame', parentId })} />)}
+      </div>}
+      <div className="side-section">
+        <h4>{versionName(version.id)} 피드백 <span className="n">{visibleOwn.length}</span></h4>
+        {visibleOwn.length === 0 && <div className="empty" style={{ padding: '28px 8px' }}>
+          <h3>{own.length ? '조건에 맞는 피드백이 없습니다' : '아직 피드백이 없습니다'}</h3>
+          {!own.length && data.permissions.canComment && <span>프레임을 고르고 아래에 코멘트를 남기거나 <span className="kbd">D</span> 로 스케치하세요.</span>}
+        </div>}
+        {visibleOwn.map((item) => <Item key={item.id} item={item} data={data} active={activeId === item.id} onOpen={onOpen}
+          motionLabel={item.frame === null ? motionName(item.motionId) : null}
+          onToggleDone={onToggleDone} onDelete={onDelete} onReply={(parentId, value) => onSubmit({ text: value, scope: 'frame', parentId })} />)}
+      </div>
+      {orphans.length > 0 && <div className="side-section">
+        <h4 style={{ color: 'var(--warn)' }}>연결할 구간이 없는 할 일 <span className="n">{orphans.length}</span></h4>
+        <p className="hint" style={{ margin: '0 0 8px' }}>구간이 나뉘거나 삭제되어 이어갈 곳이 없는 미해결 피드백입니다. 이어갈 구간을 골라 주세요.</p>
+        {orphans.map((item) => <div key={item.id} className="fb" onClick={() => onOpen(item)}>
+          <div className="fb-tags"><span className="frame-tag origin">{versionName(item.versionId)}{item.frame !== null ? ` · ${item.frame}f` : ''}</span>
+            <span className="frame-tag seg-tag">{motionName(item.motionId) ?? '삭제된 구간'}</span><b style={{ fontSize: 12 }}>{item.author}</b></div>
+          <div className="fb-text">{item.text || '(스케치)'}</div>
+          <select className="select sm" value="" onClick={(event) => event.stopPropagation()} onChange={(event) => event.target.value && onReassign(item, event.target.value)}>
+            <option value="">이어갈 구간 선택…</option>
+            {version.segments.map((segment) => <option key={segment.motionId} value={segment.motionId}>{segment.name} · {segment.start}–{segment.end}f</option>)}
+          </select>
+        </div>)}
+      </div>}
+    </div>
+    {data.permissions.canComment && <div className="composer">
+      <div className="composer-meta">
+        <button className="target-chip" aria-pressed={effectiveScope === 'frame'} onClick={() => setScope('frame')}>{frame}f 프레임</button>
+        <button className="target-chip" aria-pressed={effectiveScope === 'motion'} disabled={!segmentHere} onClick={() => setScope('motion')}
+          title={segmentHere ? '동작 전체에 대한 코멘트' : '이 프레임은 구간 밖입니다'}>{segmentHere ? `구간 · ${segmentHere.name}` : '구간 없음'}</button>
+        <span className="spacer" />
+        <button className={`btn sm${drawing ? ' active' : ''}`} onClick={onToggleDraw} title="스케치 (D)"><Pen size={13} />{pendingStrokes ? `${pendingStrokes}획` : '스케치'}</button>
+        {pendingStrokes > 0 && <button className="btn ghost icon sm" onClick={onClearStrokes} title="스케치 지우기"><X size={13} /></button>}
+      </div>
+      <textarea ref={composerRef} className="textarea" placeholder={effectiveScope === 'frame' ? `${frame}f에 코멘트 남기기…` : `${segmentHere?.name} 구간 전체에 대한 코멘트…`}
+        value={text} onChange={(event) => setText(event.target.value)}
+        onKeyDown={(event) => { if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void submit(); } if (event.key === 'Escape') event.currentTarget.blur(); }} />
+      <div className="row"><span className="hint">Ctrl+Enter로 등록</span><span className="spacer" />
+        <button className="btn primary sm" disabled={busy || (!text.trim() && pendingStrokes === 0)} onClick={() => void submit()}>등록</button></div>
+    </div>}
+  </>;
+}
+
+function Item({ item, data, active, onOpen, carried, originLabel, motionLabel, onToggleDone, onDelete, onReply, reassign }: {
+  item: Feedback; data: WorkPayload; active: boolean; onOpen: (item: Feedback) => void; carried?: boolean; originLabel?: string; motionLabel?: string | null;
+  reassign?: { segments: Segment[]; onPick: (motionId: string) => void };
+  onToggleDone: (item: Feedback) => void; onDelete: (item: Feedback) => void; onReply: (parentId: string, text: string) => Promise<boolean>;
+}) {
+  const replies = repliesOf(data.feedback, item.id);
+  const [replying, setReplying] = useState(false);
+  const [value, setValue] = useState('');
+  const input = useRef<HTMLInputElement>(null);
+  const canDelete = data.permissions.member && (item.mine || data.permissions.admin);
+  return <div className={`fb${active ? ' active' : ''}${item.done ? ' done' : ''}`} onClick={() => onOpen(item)}>
+    <div className="fb-head">
+      {data.permissions.member
+        ? <button className={`check-btn${item.done ? ' on' : ''}`} title={item.done ? '미해결로 되돌리기' : '완료 처리'} onClick={(event) => { event.stopPropagation(); onToggleDone(item); }}><Check size={12} /></button>
+        : item.done && <span className="check-btn on"><Check size={12} /></span>}
+      <Avatar name={item.author} size={20} />
+      <b>{item.author}</b>
+      <span className="time">{timeAgo(item.createdAt)}</span>
+      <span className="spacer" />
+      {canDelete && <button className="btn ghost icon sm" title="삭제" onClick={(event) => { event.stopPropagation(); if (confirm('이 피드백을 삭제할까요?')) onDelete(item); }}><Trash size={13} /></button>}
+    </div>
+    <div className="fb-tags">
+      {carried && originLabel && <span className="frame-tag origin" title="작성된 버전과 프레임">{originLabel}</span>}
+      {!carried && item.frame !== null && <span className="frame-tag">{item.frame}f</span>}
+      {motionLabel && <span className="frame-tag seg-tag">{carried ? motionLabel : `구간 · ${motionLabel}`}</span>}
+      {item.strokes.length > 0 && <span className="frame-tag seg-tag"><Pen size={11} />&nbsp;스케치</span>}
+      {item.external && <span className="frame-tag ext">외부</span>}
+      {item.done && <span className="frame-tag seg-tag" style={{ color: 'var(--ok)' }}>완료</span>}
+    </div>
+    {item.text && <div className="fb-text">{item.text}</div>}
+    {reassign && !item.done && <select className="select sm" title="구간을 나눈 경우 이 할 일을 이어갈 구간을 고르세요" value={reassign.segments.find((s) => s.motionId === item.motionId || s.mergedFrom.includes(item.motionId ?? ''))?.motionId ?? ''}
+      onClick={(event) => event.stopPropagation()} onChange={(event) => reassign.onPick(event.target.value)}>
+      {reassign.segments.map((segment) => <option key={segment.motionId} value={segment.motionId}>이어갈 구간: {segment.name} · {segment.start}–{segment.end}f</option>)}
+    </select>}
+    {replies.length > 0 && <div className="replies">
+      {replies.map((reply) => <div key={reply.id}>
+        <div className="fb-head"><Avatar name={reply.author} size={18} /><b>{reply.author}</b><span className="time">{timeAgo(reply.createdAt)}</span></div>
+        <div className="fb-text" style={{ marginTop: 2 }}>{reply.text}</div>
+      </div>)}
+    </div>}
+    {data.permissions.canComment && (replying
+      ? <div className="reply-box" onClick={(event) => event.stopPropagation()}>
+        <input ref={input} className="input sm" autoFocus placeholder="답글…" value={value} onChange={(event) => setValue(event.target.value)}
+          onKeyDown={async (event) => {
+            if (event.key === 'Escape') setReplying(false);
+            if (event.key === 'Enter' && value.trim()) { if (await onReply(item.id, value)) { setValue(''); setReplying(false); } }
+          }} />
+        <button className="btn sm" disabled={!value.trim()} onClick={async () => { if (await onReply(item.id, value)) { setValue(''); setReplying(false); } }}>답글</button>
+      </div>
+      : <div><button className="btn ghost sm" onClick={(event) => { event.stopPropagation(); setReplying(true); }}><Reply size={12} />답글</button></div>)}
+  </div>;
+}
+
+export type { Segment };

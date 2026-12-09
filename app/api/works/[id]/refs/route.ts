@@ -1,0 +1,45 @@
+import { requireMember } from '@/lib/access';
+import { get, id as newId, now, run } from '@/lib/db';
+import { fail, handler } from '@/lib/http';
+import { saveBlob } from '@/lib/media';
+import { canEmbed, youtubeId } from '@/lib/youtube';
+
+export const POST = handler<{ id: string }>(async (request, { id }) => {
+  const work = get<{ project_id: string }>('SELECT project_id FROM works WHERE id = ?', id) ?? fail(404, '작업을 찾을 수 없습니다.');
+  await requireMember(work.project_id);
+  const form = await request.formData();
+  const motionId = String(form.get('motionId') ?? '') || null;
+  if (motionId && !get('SELECT 1 FROM segments s JOIN versions v ON v.id = s.version_id WHERE v.work_id = ? AND s.motion_id = ?', id, motionId)) fail(400, '구간을 찾을 수 없습니다.');
+  const refId = newId('r_');
+  const file = form.get('file');
+  let kind: 'youtube' | 'image' | 'link';
+  let url = '';
+  let title = String(form.get('title') ?? '').trim().slice(0, 80);
+  let start: number | null = null;
+  let end: number | null = null;
+  if (file instanceof File && file.size > 0) {
+    if (!/^image\/(png|jpeg|gif|webp)$/.test(file.type)) fail(400, 'PNG, JPG, GIF, WEBP 이미지만 올릴 수 있습니다.');
+    if (file.size > 20_000_000) fail(400, '이미지는 20MB 이하로 올려 주세요.');
+    await saveBlob(file, `${refId}.img`);
+    kind = 'image';
+    url = file.type;
+    title ||= file.name.replace(/\.[^.]+$/, '');
+  } else {
+    url = String(form.get('url') ?? '').trim();
+    if (!/^https?:\/\//i.test(url)) fail(400, 'http 또는 https 주소를 입력해 주세요.');
+    const video = youtubeId(url);
+    kind = video ? 'youtube' : 'link';
+    if (video) {
+      url = video;
+      const s = Number(form.get('start'));
+      const e = Number(form.get('end'));
+      start = Number.isFinite(s) && s >= 0 ? s : 0;
+      end = Number.isFinite(e) && e > start ? e : null;
+    }
+    title ||= kind === 'youtube' ? '유튜브 레퍼런스' : new URL(url).hostname;
+  }
+  const embeddable = kind === 'link' ? await canEmbed(url) : true;
+  run('INSERT INTO refs (id, work_id, motion_id, kind, title, url, start_sec, end_sec, embeddable, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    refId, id, motionId, kind, title, url, start, end, embeddable ? 1 : 0, now());
+  return { id: refId };
+});

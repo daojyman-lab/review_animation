@@ -1,0 +1,113 @@
+'use client';
+
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import type { Stroke } from '@/lib/types';
+
+type Props = {
+  src: string;
+  videoRef: (video: HTMLVideoElement | null) => void;
+  onLoaded: () => void;
+  width: number;
+  height: number;
+  label?: ReactNode;
+  readout?: ReactNode;
+  outOfRange?: string | null;
+  drawing?: boolean;
+  shownStrokes?: { strokes: Stroke[]; highlight?: boolean }[];
+  pending?: Stroke[];
+  onStroke?: (stroke: Stroke) => void;
+  color?: string;
+  brush?: number;
+  children?: ReactNode;
+};
+
+const REFERENCE_WIDTH = 1000;
+
+function paint(ctx: CanvasRenderingContext2D, stroke: Stroke, w: number, h: number, alpha = 1) {
+  if (stroke.points.length === 0) return;
+  ctx.globalAlpha = alpha;
+  ctx.strokeStyle = stroke.color;
+  ctx.fillStyle = stroke.color;
+  ctx.lineWidth = Math.max(1, (stroke.width * w) / REFERENCE_WIDTH);
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  if (stroke.points.length === 1) {
+    const [x, y] = stroke.points[0];
+    ctx.beginPath();
+    ctx.arc(x * w, y * h, ctx.lineWidth / 2, 0, Math.PI * 2);
+    ctx.fill();
+    return;
+  }
+  ctx.beginPath();
+  stroke.points.forEach(([x, y], index) => (index ? ctx.lineTo(x * w, y * h) : ctx.moveTo(x * w, y * h)));
+  ctx.stroke();
+}
+
+export function Viewport({ src, videoRef, onLoaded, width, height, label, readout, outOfRange, drawing, shownStrokes = [], pending = [], onStroke, color = '#ff4d4f', brush = 4, children }: Props) {
+  const container = useRef<HTMLDivElement>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const [box, setBox] = useState({ w: 0, h: 0 });
+  const live = useRef<Stroke | null>(null);
+  const ratio = width / Math.max(1, height);
+
+  useLayoutEffect(() => {
+    const element = container.current;
+    if (!element) return;
+    const update = () => {
+      const cw = element.clientWidth - 24;
+      const ch = element.clientHeight - 24;
+      const w = Math.max(0, Math.min(cw, ch * ratio));
+      setBox({ w: Math.floor(w), h: Math.floor(w / ratio) });
+    };
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [ratio]);
+
+  const redraw = () => {
+    const element = canvas.current;
+    if (!element || !box.w) return;
+    const dpr = window.devicePixelRatio || 1;
+    if (element.width !== Math.round(box.w * dpr)) { element.width = Math.round(box.w * dpr); element.height = Math.round(box.h * dpr); }
+    const ctx = element.getContext('2d')!;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, box.w, box.h);
+    for (const group of shownStrokes) for (const stroke of group.strokes) paint(ctx, stroke, box.w, box.h, group.highlight ? 1 : 0.55);
+    for (const stroke of pending) paint(ctx, stroke, box.w, box.h);
+    if (live.current) paint(ctx, live.current, box.w, box.h);
+  };
+
+  useEffect(redraw);
+
+  function point(event: React.PointerEvent): [number, number] {
+    const rect = canvas.current!.getBoundingClientRect();
+    return [(event.clientX - rect.left) / rect.width, (event.clientY - rect.top) / rect.height];
+  }
+
+  return <div className="viewport" ref={container}>
+    {label && <div className="viewport-label">{label}</div>}
+    {readout && <div className="frame-readout">{readout}</div>}
+    <div className="frame-box" style={{ width: box.w, height: box.h }}>
+      <video key={src} ref={videoRef} src={src} preload="auto" playsInline muted onLoadedMetadata={onLoaded} disablePictureInPicture />
+      <canvas ref={canvas} className={drawing ? 'drawing' : ''} style={{ pointerEvents: drawing ? 'auto' : 'none' }}
+        onPointerDown={(event) => {
+          if (!drawing) return;
+          event.currentTarget.setPointerCapture(event.pointerId);
+          live.current = { color, width: brush, points: [point(event)] };
+          redraw();
+        }}
+        onPointerMove={(event) => {
+          if (!live.current) return;
+          live.current.points.push(point(event));
+          redraw();
+        }}
+        onPointerUp={() => {
+          if (live.current) onStroke?.(live.current);
+          live.current = null;
+        }} />
+      {outOfRange && <div className="out-of-range">{outOfRange}</div>}
+    </div>
+    {children}
+  </div>;
+}

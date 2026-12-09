@@ -1,0 +1,178 @@
+'use client';
+
+import { useEffect, useRef, useState } from 'react';
+import type { Reference, Segment } from '@/lib/types';
+import { withShare } from '../api';
+import { External, Globe, Image as ImageIcon, Trash, X, Youtube } from '../icons';
+
+declare global {
+  interface Window { YT?: { Player: new (el: HTMLElement, options: object) => YTPlayer }; onYouTubeIframeAPIReady?: () => void }
+}
+type YTPlayer = { getCurrentTime(): number; seekTo(seconds: number, allow: boolean): void; playVideo(): void; destroy(): void; mute(): void };
+
+let apiPromise: Promise<void> | null = null;
+function loadYouTube(): Promise<void> {
+  if (window.YT?.Player) return Promise.resolve();
+  if (!apiPromise) {
+    apiPromise = new Promise((resolve) => {
+      const previous = window.onYouTubeIframeAPIReady;
+      window.onYouTubeIframeAPIReady = () => { previous?.(); resolve(); };
+      const script = document.createElement('script');
+      script.src = 'https://www.youtube.com/iframe_api';
+      document.head.appendChild(script);
+    });
+  }
+  return apiPromise;
+}
+
+/** YouTube embed that repeats only the chosen start–end range. */
+export function YouTubeLoop({ videoId, start, end }: { videoId: string; start: number | null; end: number | null }) {
+  const host = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    let player: YTPlayer | null = null;
+    let timer = 0;
+    let cancelled = false;
+    const from = start ?? 0;
+    void loadYouTube().then(() => {
+      if (cancelled || !host.current || !window.YT) return;
+      const mount = document.createElement('div');
+      host.current.appendChild(mount);
+      player = new window.YT.Player(mount, {
+        videoId, width: '100%', height: '100%',
+        playerVars: { start: Math.floor(from), rel: 0, modestbranding: 1, playsinline: 1, mute: 1 },
+        events: {
+          onReady: () => { player?.mute(); },
+          onStateChange: (event: { data: number }) => { if (event.data === 0) { player?.seekTo(from, true); player?.playVideo(); } },
+        },
+      });
+      timer = window.setInterval(() => {
+        if (!player || end === null) return;
+        try { if (player.getCurrentTime() >= end) player.seekTo(from, true); } catch { /* not ready */ }
+      }, 120);
+    });
+    return () => { cancelled = true; clearInterval(timer); player?.destroy(); if (host.current) host.current.innerHTML = ''; };
+  }, [videoId, start, end]);
+  return <div className="yt" ref={host} />;
+}
+
+const fmt = (seconds: number | null) => seconds === null ? '끝' : `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}${seconds % 1 ? `.${Math.round((seconds % 1) * 10)}` : ''}`;
+
+export function RefCard({ item, onClose, token, scopeLabel }: { item: Reference; onClose?: () => void; token: string | null; scopeLabel: string }) {
+  const icon = item.kind === 'youtube' ? <Youtube size={14} /> : item.kind === 'image' ? <ImageIcon size={14} /> : <Globe size={14} />;
+  const href = item.kind === 'youtube' ? `https://www.youtube.com/watch?v=${item.url}&t=${Math.floor(item.start ?? 0)}` : item.kind === 'image' ? withShare(item.url, token) : item.url;
+  return <div className="ref-card">
+    <div className="ref-card-head">{icon}<span title={item.title}>{item.title}</span>
+      <a className="btn ghost icon sm" href={href} target="_blank" rel="noreferrer" title="새 탭에서 열기"><External size={13} /></a>
+      {onClose && <button className="btn ghost icon sm" onClick={onClose} title="패널 닫기"><X size={13} /></button>}
+    </div>
+    <div className="ref-card-body">
+      {item.kind === 'youtube' && <YouTubeLoop videoId={item.url} start={item.start} end={item.end} />}
+      {item.kind === 'image' && <img src={withShare(item.url, token)} alt={item.title} />}
+      {item.kind === 'link' && (item.embeddable
+        ? <div className="link-frame"><iframe src={item.url} title={item.title} sandbox="allow-scripts allow-same-origin allow-popups" /></div>
+        : <div style={{ padding: 16, display: 'grid', gap: 8, background: 'var(--panel)' }}>
+          <span className="hint">이 페이지는 다른 사이트 안에 표시하는 것을 막고 있습니다.</span>
+          <a className="btn sm" href={item.url} target="_blank" rel="noreferrer"><External size={13} />새 탭에서 열기</a>
+        </div>)}
+    </div>
+    <div className="ref-card-foot">
+      <span>{scopeLabel}</span>
+      {item.kind === 'youtube' && <><span className="spacer" /><span>반복 {fmt(item.start ?? 0)}–{fmt(item.end)}</span></>}
+    </div>
+  </div>;
+}
+
+function parseTime(value: string): number | null {
+  if (!value.trim()) return null;
+  const parts = value.trim().split(':').map(Number);
+  if (parts.some((n) => !Number.isFinite(n))) return null;
+  return parts.reduce((total, n) => total * 60 + n, 0);
+}
+
+type PanelProps = {
+  references: Reference[];
+  segments: Segment[];
+  selectedMotion: string | null;
+  canEdit: boolean;
+  token: string | null;
+  hidden: Set<string>;
+  onToggleHidden: (id: string) => void;
+  onAdd: (form: FormData) => Promise<boolean>;
+  onDelete: (item: Reference) => void;
+};
+
+export function ReferencesPanel({ references, segments, selectedMotion, canEdit, token, hidden, onToggleHidden, onAdd, onDelete }: PanelProps) {
+  const [mode, setMode] = useState<'url' | 'image'>('url');
+  const [url, setUrl] = useState('');
+  const [title, setTitle] = useState('');
+  const [start, setStart] = useState('');
+  const [end, setEnd] = useState('');
+  const [scope, setScope] = useState<string>('');
+  const [busy, setBusy] = useState(false);
+  const file = useRef<HTMLInputElement>(null);
+  const segmentName = (motionId: string | null) => motionId ? segments.find((segment) => segment.motionId === motionId || segment.mergedFrom.includes(motionId))?.name ?? '이전 구간' : '작업 전체';
+  const isYoutube = /youtu\.?be/.test(url);
+  useEffect(() => { setScope(selectedMotion ?? ''); }, [selectedMotion]);
+
+  const groups = [
+    { label: '선택한 구간', items: selectedMotion ? references.filter((item) => item.motionId === selectedMotion) : [] },
+    { label: '작업 전체', items: references.filter((item) => !item.motionId) },
+    { label: '다른 구간', items: references.filter((item) => item.motionId && item.motionId !== selectedMotion) },
+  ];
+
+  async function submit() {
+    const form = new FormData();
+    if (mode === 'image') {
+      const chosen = file.current?.files?.[0];
+      if (!chosen) return;
+      form.set('file', chosen);
+    } else {
+      form.set('url', url);
+      const s = parseTime(start); const e = parseTime(end);
+      if (s !== null) form.set('start', String(s));
+      if (e !== null) form.set('end', String(e));
+    }
+    form.set('title', title);
+    form.set('motionId', scope);
+    setBusy(true);
+    const ok = await onAdd(form);
+    setBusy(false);
+    if (ok) { setUrl(''); setTitle(''); setStart(''); setEnd(''); if (file.current) file.current.value = ''; }
+  }
+
+  return <div className="side-scroll">
+    {canEdit && <div className="side-section" style={{ display: 'grid', gap: 8 }}>
+      <h4>레퍼런스 추가</h4>
+      <div className="tabs"><button aria-selected={mode === 'url'} onClick={() => setMode('url')}>유튜브 · 링크</button><button aria-selected={mode === 'image'} onClick={() => setMode('image')}>포즈 이미지</button></div>
+      {mode === 'url' ? <>
+        <input className="input sm" placeholder="https://youtube.com/watch?v=… 또는 웹 주소" value={url} onChange={(event) => setUrl(event.target.value)} />
+        {isYoutube && <div className="row">
+          <input className="input sm" placeholder="시작 0:12" value={start} onChange={(event) => setStart(event.target.value)} />
+          <span className="muted">–</span>
+          <input className="input sm" placeholder="끝 0:18" value={end} onChange={(event) => setEnd(event.target.value)} />
+        </div>}
+      </> : <input ref={file} type="file" accept="image/png,image/jpeg,image/gif,image/webp" className="input sm" style={{ paddingTop: 3 }} />}
+      <input className="input sm" placeholder="제목 (선택)" value={title} onChange={(event) => setTitle(event.target.value)} />
+      <div className="row">
+        <select className="select sm" value={scope} onChange={(event) => setScope(event.target.value)}>
+          <option value="">작업 전체에 등록</option>
+          {segments.map((segment) => <option key={segment.motionId} value={segment.motionId}>구간 · {segment.name}</option>)}
+        </select>
+        <button className="btn primary sm" disabled={busy || (mode === 'url' && !url.trim())} onClick={() => void submit()}>추가</button>
+      </div>
+    </div>}
+    {groups.map((group) => group.items.length > 0 && <div className="side-section" key={group.label}>
+      <h4>{group.label}</h4>
+      {group.items.map((item) => <div key={item.id} className="ref-list-item">
+        <span className="ref-icon">{item.kind === 'image' ? <img src={withShare(item.url, token)} alt="" /> : item.kind === 'youtube' ? <Youtube size={16} /> : <Globe size={16} />}</span>
+        <div style={{ minWidth: 0, flex: 1 }}>
+          <div style={{ fontSize: 13, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.title}</div>
+          <div className="hint">{segmentName(item.motionId)}{item.kind === 'youtube' ? ` · ${fmt(item.start ?? 0)}–${fmt(item.end)} 반복` : ''}</div>
+        </div>
+        <button className={`btn sm${hidden.has(item.id) ? '' : ' active'}`} onClick={() => onToggleHidden(item.id)} title="옆 패널에 띄우기">{hidden.has(item.id) ? '띄우기' : '표시 중'}</button>
+        {canEdit && <button className="btn ghost icon sm" title="삭제" onClick={() => { if (confirm('레퍼런스를 삭제할까요?')) onDelete(item); }}><Trash size={13} /></button>}
+      </div>)}
+    </div>)}
+    {references.length === 0 && <div className="empty"><h3>레퍼런스가 없습니다</h3><span>유튜브 구간, 포즈 이미지, 참고 링크를 등록하면 영상 옆 패널에 함께 표시됩니다.</span></div>}
+  </div>;
+}
