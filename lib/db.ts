@@ -130,6 +130,17 @@ CREATE TABLE IF NOT EXISTS share_works (
   sort INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (share_id, work_id)
 );
+CREATE TABLE IF NOT EXISTS trajectories (
+  id TEXT PRIMARY KEY,
+  version_id TEXT NOT NULL REFERENCES versions(id) ON DELETE CASCADE,
+  view_id TEXT REFERENCES views(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  color TEXT NOT NULL,
+  source TEXT NOT NULL,
+  points TEXT NOT NULL DEFAULT '[]',
+  created_by TEXT,
+  created_at INTEGER NOT NULL
+);
 CREATE INDEX IF NOT EXISTS idx_feedback_version ON feedback(version_id);
 CREATE INDEX IF NOT EXISTS idx_feedback_motion ON feedback(motion_id);
 CREATE INDEX IF NOT EXISTS idx_segments_version ON segments(version_id);

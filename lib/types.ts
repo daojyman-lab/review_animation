@@ -36,6 +36,16 @@ export type Segment = {
   color: number;
 };
 
+/** A motion path drawn over the video. Points are [frame, x, y] with x/y normalized to the frame (0–1). */
+export type Trajectory = {
+  id: string;
+  viewId: string | null;
+  name: string;
+  color: string;
+  source: 'max' | 'manual';
+  points: [number, number, number][];
+};
+
 export type Version = {
   id: string;
   number: number;
@@ -47,6 +57,7 @@ export type Version = {
   frameCount: number;
   views: View[];
   segments: Segment[];
+  trajectories: Trajectory[];
 };
 
 export type Stroke = { color: string; width: number; points: [number, number][] };

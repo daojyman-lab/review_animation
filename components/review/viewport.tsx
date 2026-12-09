@@ -19,6 +19,8 @@ type Props = {
   color?: string;
   brush?: number;
   children?: ReactNode;
+  paintOverlay?: (ctx: CanvasRenderingContext2D, w: number, h: number) => void;
+  onPick?: (x: number, y: number) => void;
 };
 
 const REFERENCE_WIDTH = 1000;
@@ -43,7 +45,7 @@ function paint(ctx: CanvasRenderingContext2D, stroke: Stroke, w: number, h: numb
   ctx.stroke();
 }
 
-export function Viewport({ src, videoRef, onLoaded, width, height, label, readout, outOfRange, drawing, shownStrokes = [], pending = [], onStroke, color = '#ff4d4f', brush = 4, children }: Props) {
+export function Viewport({ src, videoRef, onLoaded, width, height, label, readout, outOfRange, drawing, shownStrokes = [], pending = [], onStroke, color = '#ff4d4f', brush = 4, children, paintOverlay, onPick }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [box, setBox] = useState({ w: 0, h: 0 });
@@ -73,6 +75,7 @@ export function Viewport({ src, videoRef, onLoaded, width, height, label, readou
     const ctx = element.getContext('2d')!;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, box.w, box.h);
+    paintOverlay?.(ctx, box.w, box.h);
     for (const group of shownStrokes) for (const stroke of group.strokes) paint(ctx, stroke, box.w, box.h, group.highlight ? 1 : 0.55);
     for (const stroke of pending) paint(ctx, stroke, box.w, box.h);
     if (live.current) paint(ctx, live.current, box.w, box.h);
@@ -90,8 +93,9 @@ export function Viewport({ src, videoRef, onLoaded, width, height, label, readou
     {readout && <div className="frame-readout">{readout}</div>}
     <div className="frame-box" style={{ width: box.w, height: box.h }}>
       <video key={src} ref={videoRef} src={src} preload="auto" playsInline muted onLoadedMetadata={onLoaded} disablePictureInPicture />
-      <canvas ref={canvas} className={drawing ? 'drawing' : ''} style={{ pointerEvents: drawing ? 'auto' : 'none' }}
+      <canvas ref={canvas} className={drawing || onPick ? 'drawing' : ''} style={{ pointerEvents: drawing || onPick ? 'auto' : 'none' }}
         onPointerDown={(event) => {
+          if (onPick) { const [x, y] = point(event); onPick(x, y); return; }
           if (!drawing) return;
           event.currentTarget.setPointerCapture(event.pointerId);
           live.current = { color, width: brush, points: [point(event)] };

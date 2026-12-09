@@ -1,7 +1,7 @@
 import { all, get } from './db';
 import { guestVersionIds, projectRow, settingsOf, type Access } from './access';
 import { userNames } from './auth';
-import type { Feedback, Reference, Segment, Version, View, WorkPayload, ReviewStatus } from './types';
+import type { Feedback, Reference, Segment, Trajectory, Version, View, WorkPayload, ReviewStatus } from './types';
 
 type VersionRow = { id: string; number: number; status: string; published: number; published_at: number | null; created_at: number; created_by: string | null };
 type ViewRow = { id: string; version_id: string; name: string; frame_count: number; width: number; height: number; frame_offset: number; is_primary: number; has_thumb: number };
@@ -49,6 +49,9 @@ export function workPayload(workId: string, access: Access, guestName: string | 
   const views = versionIds.length ? all<ViewRow>(`SELECT * FROM views WHERE version_id IN (${placeholders(versionIds.length)}) ORDER BY is_primary DESC, sort, created_at`, ...versionIds) : [];
   const segments = versionIds.length ? all<SegmentRow>(`SELECT * FROM segments WHERE version_id IN (${placeholders(versionIds.length)}) ORDER BY start_frame`, ...versionIds) : [];
 
+  const trajectories = versionIds.length ? all<{ id: string; version_id: string; view_id: string | null; name: string; color: string; source: string; points: string }>(
+    `SELECT * FROM trajectories WHERE version_id IN (${placeholders(versionIds.length)}) ORDER BY created_at`, ...versionIds) : [];
+
   const versions: Version[] = versionRows.map((row) => {
     const own = views.filter((view) => view.version_id === row.id).map(mapView);
     const primary = own.find((view) => view.primary) ?? own[0];
@@ -56,6 +59,9 @@ export function workPayload(workId: string, access: Access, guestName: string | 
       id: row.id, number: row.number, status: row.status as ReviewStatus, published: !!row.published, publishedAt: row.published_at,
       createdAt: row.created_at, createdBy: row.created_by, frameCount: primary?.frameCount ?? 0, views: own,
       segments: segments.filter((segment) => segment.version_id === row.id).map(mapSegment),
+      trajectories: trajectories.filter((item) => item.version_id === row.id).map((item): Trajectory => ({
+        id: item.id, viewId: item.view_id, name: item.name, color: item.color, source: item.source as Trajectory['source'], points: JSON.parse(item.points),
+      })),
     };
   });
 

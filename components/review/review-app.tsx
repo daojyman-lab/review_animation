@@ -13,6 +13,8 @@ import { FeedbackPanel } from './feedback-panel';
 import { SegmentsPanel } from './segments-panel';
 import { RefCard, ReferencesPanel } from './references';
 import { AddViewDialog, NewVersionDialog } from './upload-dialogs';
+import { TrajectoryPanel, MaxImportDialog, type TrajectoryEdit } from './trajectory-panel';
+import { layersForView, paintTrajectory, PATH_COLORS, type PathRange } from './trajectory';
 import { addSegmentAt, carriedTodos, motionKeys, segmentAt, segmentForMotion, splitSegments, topLevel } from './logic';
 
 const SPEEDS = [0.1, 0.25, 0.5, 1, 1.5, 2];
@@ -26,7 +28,7 @@ type Props = {
   headerExtra?: ReactNode;
 };
 
-type Tab = 'feedback' | 'segments' | 'refs';
+type Tab = 'feedback' | 'segments' | 'refs' | 'paths';
 
 export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Props) {
   const toast = useToast();
@@ -47,7 +49,13 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
   const [activeId, setActiveId] = useState<string | null>(null);
   const [editSegments, setEditSegments] = useState<Segment[] | null>(null);
   const [savingSegments, setSavingSegments] = useState(false);
-  const [dialog, setDialog] = useState<'version' | 'view' | 'help' | 'guest' | null>(null);
+  const [dialog, setDialog] = useState<'version' | 'view' | 'help' | 'guest' | 'maxImport' | null>(null);
+  const [hiddenPaths, setHiddenPaths] = useState<Set<string>>(new Set());
+  const [pathRange, setPathRange] = useState<PathRange>('all');
+  const [ghost, setGhost] = useState(true);
+  const [pathEdit, setPathEdit] = useState<TrajectoryEdit | null>(null);
+  const [advance, setAdvance] = useState(1);
+  const [savingPath, setSavingPath] = useState(false);
   const [menu, setMenu] = useState<'more' | 'status' | 'compare' | null>(null);
   const [dockOpen, setDockOpen] = useState(true);
   const [refHidden, setRefHidden] = useState<Set<string>>(new Set());
@@ -200,6 +208,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
     setEditSegments(null);
     setPending([]);
     setDrawing(false);
+    setPathEdit(null);
     if (compare?.versionId === id) setCompare(null);
     // Keep the same motion selected and jump to its start in the other version.
     const nextSegment = segmentForMotion(target, selectedMotion);
@@ -326,6 +335,50 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
     await load();
   }
 
+  // Leaving the view or version ends any path editing.
+  useEffect(() => { setPathEdit(null); }, [view?.id]);
+
+  // ----- trajectories -----
+  async function addLayers(layers: { name: string; color: string; source: 'max' | 'manual'; points: [number, number, number][] }[]) {
+    if (!version || !view) return null;
+    const result = await act(() => api<{ ids: string[] }>(`/api/versions/${version.id}/trajectories`, { method: 'POST', json: { layers: layers.map((layer) => ({ ...layer, viewId: view.id })) } }));
+    if (!result) return null;
+    await load();
+    return result.ids;
+  }
+  async function createLayer(name: string) {
+    const layersNow = version ? layersForView(version.trajectories, view) : [];
+    const ids = await addLayers([{ name, color: PATH_COLORS[layersNow.length % PATH_COLORS.length], source: 'manual', points: [] }]);
+    if (ids?.[0]) { setPathEdit({ id: ids[0], points: [] }); setHiddenPaths((set) => { const next = new Set(set); next.delete(name); return next; }); }
+  }
+  async function updateLayer(id: string, patch: Record<string, unknown>) {
+    await act(() => api(`/api/trajectories/${id}`, { method: 'PATCH', json: patch }));
+    await load();
+  }
+  async function deleteLayer(id: string) {
+    await act(() => api(`/api/trajectories/${id}`, { method: 'DELETE' }));
+    await load();
+  }
+  async function savePathEdit() {
+    if (!pathEdit) return;
+    setSavingPath(true);
+    await updateLayer(pathEdit.id, { points: pathEdit.points });
+    setSavingPath(false);
+    setPathEdit(null);
+    toast('궤적을 저장했습니다.');
+  }
+  function pickPoint(x: number, y: number) {
+    if (!pathEdit) return;
+    const f = main.player.frame;
+    const points = [...pathEdit.points.filter((point) => point[0] !== f), [f, x, y] as [number, number, number]].sort((a, b) => a[0] - b[0]);
+    setPathEdit({ ...pathEdit, points });
+    if (advance) seek(Math.min(frameCount - 1, f + advance));
+  }
+  function deleteKeyHere() {
+    if (!pathEdit) return;
+    setPathEdit({ ...pathEdit, points: pathEdit.points.filter((point) => point[0] !== main.player.frame) });
+  }
+
   // ----- keyboard -----
   const keyHandler = useRef<(event: KeyboardEvent) => void>(() => undefined);
   keyHandler.current = (event: KeyboardEvent) => {
@@ -347,10 +400,11 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
       return;
     }
     if (key === 'Escape') { if (drawing) setDrawing(false); else if (selectedMotion && !editSegments) setSelectedMotion(null); setMenu(null); return; }
+    if ((key === 'Delete' || key === 'Backspace') && pathEdit) { event.preventDefault(); deleteKeyHere(); return; }
     if ((event.ctrlKey || event.metaKey) && key.toLowerCase() === 'z') { event.preventDefault(); setPending((list) => list.slice(0, -1)); return; }
     if (event.ctrlKey || event.metaKey || event.altKey) return;
     if (key === 'l' || key === 'L') { setLoop((value) => !value); return; }
-    if ((key === 'd' || key === 'D') && data?.permissions.canComment) { main.player.pause(); side.player.pause(); setDrawing((value) => !value); setTab('feedback'); return; }
+    if ((key === 'd' || key === 'D') && data?.permissions.canComment && !pathEdit) { main.player.pause(); side.player.pause(); setDrawing((value) => !value); setTab('feedback'); return; }
     if (key === 'c' || key === 'C') { event.preventDefault(); setTab('feedback'); setTimeout(() => composerRef.current?.focus(), 0); return; }
     if ((key === 's' || key === 'S') && editSegments) { splitHere(); return; }
     if (key === '[' || key === ']') {
@@ -384,10 +438,21 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
     .map((item) => ({ strokes: item.strokes, highlight: item.id === activeId }));
   const outOfRange = view && !main.player.covers(frame) ? `${view.name} 시점은 ${main.player.first}–${main.player.last}f 범위만 있습니다` : null;
   const compareOut = compareView && !side.player.covers(side.player.frame) ? `${compareView.name} 시점은 ${side.player.first}–${side.player.last}f 범위만 있습니다` : null;
+  const sameVersionCompare = compareVersion?.id === version?.id;
   const hereSegment = segmentAt(segments, frame);
+  const pathLayers = version ? layersForView(version.trajectories, view).map((layer) => pathEdit?.id === layer.id ? { ...layer, points: pathEdit.points } : layer) : [];
+  const comparePathLayers = compareVersion ? layersForView(compareVersion.trajectories, compareView) : [];
+  const paintMain = (ctx: CanvasRenderingContext2D, w: number, h: number) => {
+    if (compareView && ghost && !sameVersionCompare) {
+      for (const layer of comparePathLayers) if (!hiddenPaths.has(layer.name) && pathLayers.some((own) => own.name === layer.name)) paintTrajectory(ctx, w, h, layer, { frame: side.player.frame, range: pathRange, ghost: true });
+    }
+    for (const layer of pathLayers) if (!hiddenPaths.has(layer.name) || pathEdit?.id === layer.id) paintTrajectory(ctx, w, h, layer, { frame, range: pathRange, editing: pathEdit?.id === layer.id });
+  };
+  const paintSide = (ctx: CanvasRenderingContext2D, w: number, h: number) => {
+    for (const layer of comparePathLayers) if (!hiddenPaths.has(layer.name)) paintTrajectory(ctx, w, h, layer, { frame: side.player.frame, range: pathRange });
+  };
   const mediaUrl = (id: string) => withShare(`/api/media/${id}`, shareToken);
   const thumbUrl = (id: string) => withShare(`/api/media/${id}/thumb`, shareToken);
-  const sameVersionCompare = compareVersion?.id === version?.id;
 
   if (loadError) return <div className="empty" style={{ height: '100vh' }}><h3>작업을 열 수 없습니다</h3><span>{loadError}</span>{back && <Link className="btn" href={back.href}>{back.label}</Link>}</div>;
   if (!data) return <div className="empty" style={{ height: '100vh' }}><span>불러오는 중…</span></div>;
@@ -474,7 +539,8 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
               label={<><span className="tag">V{version.number}</span>{version.views.length > 1 && <span className="tag">{view.name}</span>}{selectedSegment && <span className="tag">{selectedSegment.name}</span>}</>}
               readout={compareView ? `${frame}f` : null}
               drawing={drawing} shownStrokes={shownStrokes} pending={pending} color={color} brush={brush}
-              onStroke={(stroke) => setPending((list) => [...list, stroke])}>
+              onStroke={(stroke) => setPending((list) => [...list, stroke])} paintOverlay={paintMain} onPick={pathEdit ? pickPoint : undefined}>
+              {pathEdit && <div className="stage-hint"><I.Pen size={12} />{pathLayers.find((layer) => layer.id === pathEdit.id)?.name} · 클릭해서 {frame}f 위치 찍기 <span className="kbd">Del</span> 지우기</div>}
               {drawing && <div className="draw-bar">
                 {COLORS.map((value) => <button key={value} className={`swatch${color === value ? ' active' : ''}`} style={{ background: value }} onClick={() => setColor(value)} aria-label={value} />)}
                 <div style={{ height: 1, background: 'var(--line)', margin: '2px 0' }} />
@@ -494,7 +560,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
               </div>}
             </Viewport>
             {compareView && compareVersion && <Viewport src={mediaUrl(compareView.id)} videoRef={side.ref} onLoaded={() => side.player.seek(mapToCompare(main.player.frame))}
-              width={compareView.width} height={compareView.height} outOfRange={compareOut} readout={`${side.player.frame}f`}
+              width={compareView.width} height={compareView.height} outOfRange={compareOut} readout={`${side.player.frame}f`} paintOverlay={paintSide}
               label={<>
                 <span className="tag compare">V{compareVersion.number}</span>
                 {compareVersion.views.length > 1
@@ -541,7 +607,8 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
         <aside className="side">
           <div className="side-tabs" role="tablist">
             <button className="side-tab" role="tab" aria-selected={tab === 'feedback'} onClick={() => setTab('feedback')}><I.Chat size={14} />피드백{openCount > 0 && <span className="n">{openCount}</span>}</button>
-            <button className="side-tab" role="tab" aria-selected={tab === 'segments'} onClick={() => setTab('segments')}><I.Scissors size={14} />구간 · 메모</button>
+            <button className="side-tab" role="tab" aria-selected={tab === 'segments'} onClick={() => setTab('segments')}><I.Scissors size={14} />구간</button>
+            <button className="side-tab" role="tab" aria-selected={tab === 'paths'} onClick={() => setTab('paths')}><I.Loop size={14} />궤적{pathLayers.length > 0 && <span className="n">{pathLayers.length}</span>}</button>
             <button className="side-tab" role="tab" aria-selected={tab === 'refs'} onClick={() => setTab('refs')}><I.Image size={14} />레퍼런스{references.length > 0 && <span className="n">{references.length}</span>}</button>
           </div>
           {tab === 'feedback' && <FeedbackPanel data={data} version={{ ...version, segments }} frame={frame} selectedMotion={selectedMotion} activeId={activeId} onOpen={openFeedback}
@@ -550,6 +617,13 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
           {tab === 'segments' && <SegmentsPanel version={version} previous={previous} segments={segments} editing={!!editSegments} canEdit={perms.canUpload}
             selectedMotion={selectedMotion} onSelect={(segment) => { selectMotion(segment.motionId); seek(segment.start); }} onChange={setEditSegments} onStartEdit={startEdit}
             onSplit={splitHere} onAdd={addHere} onSave={() => void saveSegments()} onCancel={() => setEditSegments(null)} saving={savingSegments} frameCount={frameCount} />}
+          {tab === 'paths' && <TrajectoryPanel view={view} layers={pathLayers} canEdit={perms.member} hidden={hiddenPaths}
+            onToggle={(name) => setHiddenPaths((set) => { const next = new Set(set); if (next.has(name)) next.delete(name); else next.add(name); return next; })}
+            range={pathRange} onRange={setPathRange} ghostAvailable={!!compareView && !sameVersionCompare} ghost={ghost} onGhost={setGhost}
+            edit={pathEdit} advance={advance} onAdvance={setAdvance} frame={frame}
+            onStartEdit={(layer) => { setDrawing(false); setPathEdit({ id: layer.id, points: layer.points }); }} onCancelEdit={() => setPathEdit(null)} onSaveEdit={() => void savePathEdit()}
+            onDeleteKey={deleteKeyHere} onCreate={(name) => void createLayer(name)} onImport={() => setDialog('maxImport')}
+            onUpdate={(layer, patch) => void updateLayer(layer.id, patch)} onDelete={(layer) => void deleteLayer(layer.id)} saving={savingPath} />}
           {tab === 'refs' && <ReferencesPanel references={references} segments={segments} selectedMotion={selectedMotion} canEdit={perms.member} token={shareToken}
             hidden={new Set(references.filter((item) => !visibleRefs.includes(item)).map((item) => item.id))} onToggleHidden={toggleRef} onAdd={addReference} onDelete={deleteReference} />}
         </aside>
@@ -560,6 +634,11 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
       onDone={async (id) => { setDialog(null); setCompare(null); await load(); setVersionId(id); setTab('segments'); toast('초안을 만들었습니다. 구간을 확인하고 공개하세요.'); }} />}
     {dialog === 'view' && <AddViewDialog versionId={version.id} versionNumber={version.number} onClose={() => setDialog(null)}
       onDone={async (id) => { setDialog(null); main.player.frame = frame; await load(); setViewId(id); toast('카메라 시점을 추가했습니다.'); }} />}
+    {dialog === 'maxImport' && <MaxImportDialog view={view} onClose={() => setDialog(null)} onImport={async (layers) => {
+      const ids = await addLayers(layers);
+      if (ids) toast(`궤적 ${ids.length}개를 가져왔습니다.`);
+      return !!ids;
+    }} />}
     {dialog === 'help' && <ShortcutsDialog onClose={() => setDialog(null)} />}
     {dialog === 'guest' && <GuestDialog onClose={() => { setDialog(null); void guestRetry.current?.(null); guestRetry.current = null; }} onSave={(name) => {
       localStorage.setItem(GUEST_KEY, name);
@@ -581,7 +660,7 @@ function ShortcutsDialog({ onClose }: { onClose: () => void }) {
     ['재생 / 정지', 'Space'], ['한 프레임 이동', '← →'], ['10프레임 이동', 'Shift + ← →'], ['이전 / 다음 구간', '↑ ↓'],
     ['구간 처음 / 끝', 'Home End'], ['이전 / 다음 코멘트', '[ ]'], ['반복 재생', 'L'], ['스케치', 'D'],
     ['코멘트 입력', 'C'], ['스케치 되돌리기', 'Ctrl + Z'], ['구간 나누기 (편집 중)', 'S'], ['카메라 시점 전환', '1 – 9'],
-    ['선택 해제', 'Esc'], ['코멘트 등록', 'Ctrl + Enter'],
+    ['궤적 점 지우기 (찍는 중)', 'Del'], ['선택 해제', 'Esc'], ['코멘트 등록', 'Ctrl + Enter'],
   ];
   return <Modal title="단축키" onClose={onClose} wide>
     <div className="shortcut-grid">{rows.map(([label, keys]) => <div key={label}><span>{label}</span><span className="row" style={{ gap: 4 }}>{keys.split(' ').map((key, index) => key === '+' || key === '–' ? <span key={index} className="muted">{key}</span> : <span key={index} className="kbd">{key}</span>)}</span></div>)}</div>
