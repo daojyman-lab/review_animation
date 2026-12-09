@@ -1,7 +1,7 @@
 'use client';
 
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import type { Stroke } from '@/lib/types';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import type { Stroke, StrokeTool } from '@/lib/types';
 
 type Props = {
   src: string;
@@ -22,6 +22,12 @@ type Props = {
   onDraft?: (stroke: Stroke | null) => void;
   color?: string;
   brush?: number;
+  /** Sketch opacity, 0–1. */
+  opacity?: number;
+  tool?: StrokeTool;
+  /** Extra class on the outer box, used by split layouts. */
+  className?: string;
+  style?: CSSProperties;
   children?: ReactNode;
   paintOverlay?: (ctx: CanvasRenderingContext2D, w: number, h: number) => void;
   onPick?: (x: number, y: number) => void;
@@ -29,27 +35,50 @@ type Props = {
 
 const REFERENCE_WIDTH = 1000;
 
-function paint(ctx: CanvasRenderingContext2D, stroke: Stroke, w: number, h: number, alpha = 1) {
+export function paintStroke(ctx: CanvasRenderingContext2D, stroke: Stroke, w: number, h: number, alpha = 1) {
   if (stroke.points.length === 0) return;
-  ctx.globalAlpha = alpha;
+  ctx.save();
+  ctx.globalAlpha = alpha * (stroke.opacity ?? 1);
   ctx.strokeStyle = stroke.color;
   ctx.fillStyle = stroke.color;
   ctx.lineWidth = Math.max(1, (stroke.width * w) / REFERENCE_WIDTH);
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
+  const tool = stroke.tool ?? 'pen';
+  const [x0, y0] = [stroke.points[0][0] * w, stroke.points[0][1] * h];
   if (stroke.points.length === 1) {
-    const [x, y] = stroke.points[0];
     ctx.beginPath();
-    ctx.arc(x * w, y * h, ctx.lineWidth / 2, 0, Math.PI * 2);
+    ctx.arc(x0, y0, ctx.lineWidth / 2, 0, Math.PI * 2);
     ctx.fill();
+    ctx.restore();
     return;
   }
   ctx.beginPath();
-  stroke.points.forEach(([x, y], index) => (index ? ctx.lineTo(x * w, y * h) : ctx.moveTo(x * w, y * h)));
+  if (tool === 'pen') {
+    stroke.points.forEach(([x, y], index) => (index ? ctx.lineTo(x * w, y * h) : ctx.moveTo(x * w, y * h)));
+  } else {
+    const last = stroke.points[stroke.points.length - 1];
+    const [x1, y1] = [last[0] * w, last[1] * h];
+    if (tool === 'rect') ctx.rect(Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0));
+    else if (tool === 'ellipse') ctx.ellipse((x0 + x1) / 2, (y0 + y1) / 2, Math.abs(x1 - x0) / 2, Math.abs(y1 - y0) / 2, 0, 0, Math.PI * 2);
+    else {
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x1, y1);
+      if (tool === 'arrow') {
+        const angle = Math.atan2(y1 - y0, x1 - x0);
+        const head = Math.max(10, ctx.lineWidth * 3.5);
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x1 - head * Math.cos(angle - 0.45), y1 - head * Math.sin(angle - 0.45));
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x1 - head * Math.cos(angle + 0.45), y1 - head * Math.sin(angle + 0.45));
+      }
+    }
+  }
   ctx.stroke();
+  ctx.restore();
 }
 
-export function Viewport({ src, videoRef, scrubRef, onLoaded, width, height, label, readout, outOfRange, drawing, shownStrokes = [], pending = [], onStroke, onDraft, color = '#ff4d4f', brush = 4, children, paintOverlay, onPick }: Props) {
+export function Viewport({ src, videoRef, scrubRef, onLoaded, width, height, label, readout, outOfRange, drawing, shownStrokes = [], pending = [], onStroke, onDraft, color = '#ff4d4f', brush = 4, opacity = 1, tool = 'pen', className, style, children, paintOverlay, onPick }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [box, setBox] = useState({ w: 0, h: 0 });
@@ -80,9 +109,9 @@ export function Viewport({ src, videoRef, scrubRef, onLoaded, width, height, lab
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, box.w, box.h);
     paintOverlay?.(ctx, box.w, box.h);
-    for (const group of shownStrokes) for (const stroke of group.strokes) paint(ctx, stroke, box.w, box.h, group.highlight ? 1 : 0.55);
-    for (const stroke of pending) paint(ctx, stroke, box.w, box.h);
-    if (live.current) paint(ctx, live.current, box.w, box.h);
+    for (const group of shownStrokes) for (const stroke of group.strokes) paintStroke(ctx, stroke, box.w, box.h, group.highlight ? 1 : 0.55);
+    for (const stroke of pending) paintStroke(ctx, stroke, box.w, box.h);
+    if (live.current) paintStroke(ctx, live.current, box.w, box.h);
   };
 
   useEffect(redraw);
@@ -92,7 +121,7 @@ export function Viewport({ src, videoRef, scrubRef, onLoaded, width, height, lab
     return [(event.clientX - rect.left) / rect.width, (event.clientY - rect.top) / rect.height];
   }
 
-  return <div className="viewport" ref={container}>
+  return <div className={`viewport${className ? ` ${className}` : ''}`} ref={container} style={style}>
     {label && <div className="viewport-label">{label}</div>}
     {readout && <div className="frame-readout">{readout}</div>}
     <div className="frame-box" style={{ width: box.w, height: box.h }}>
@@ -103,18 +132,23 @@ export function Viewport({ src, videoRef, scrubRef, onLoaded, width, height, lab
           if (onPick) { const [x, y] = point(event); onPick(x, y); return; }
           if (!drawing) return;
           event.currentTarget.setPointerCapture(event.pointerId);
-          live.current = { color, width: brush, points: [point(event)] };
+          const start = point(event);
+          live.current = { color, width: brush, points: tool === 'pen' ? [start] : [start, start], ...(tool !== 'pen' ? { tool } : {}), ...(opacity < 1 ? { opacity } : {}) };
           onDraft?.(live.current);
           redraw();
         }}
         onPointerMove={(event) => {
           if (!live.current) return;
-          live.current.points.push(point(event));
+          if ((live.current.tool ?? 'pen') === 'pen') live.current.points.push(point(event));
+          else live.current.points[1] = point(event);
           onDraft?.({ ...live.current, points: [...live.current.points] });
           redraw();
         }}
         onPointerUp={() => {
-          if (live.current) onStroke?.(live.current);
+          const done = live.current;
+          // A shape that was only clicked (no drag) is dropped instead of saving a dot.
+          if (done && (done.tool ?? 'pen') !== 'pen' && Math.hypot(done.points[1][0] - done.points[0][0], done.points[1][1] - done.points[0][1]) < 0.004) { live.current = null; onDraft?.(null); redraw(); return; }
+          if (done) onStroke?.(done);
           live.current = null;
           onDraft?.(null);
         }} />

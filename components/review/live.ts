@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Stroke } from '@/lib/types';
 import { withShare } from '../api';
+import type { LayoutId } from './draw-toolbar';
 
 export type LiveMember = { id: string; name: string; presenter: boolean; guest: boolean };
 
@@ -11,6 +12,9 @@ export type LiveState = {
   versionId: string;
   viewId: string;
   compare: { versionId: string; viewId: string | null } | null;
+  /** Split-screen layout and the extra panes (C, D) beyond the compare pane. Older clients omit these. */
+  layout?: LayoutId;
+  extra?: { versionId: string; viewId: string | null }[];
   motion: string | null;
   frame: number;
   playing: boolean;
