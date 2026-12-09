@@ -17,6 +17,7 @@ if not exist .next\BUILD_ID (
   echo 배포용으로 준비합니다. 1~2분 걸려요...
   call npm run build
 )
+node scripts\stop-server.mjs 3000
 echo 서버를 켭니다...
 start "프레임 리뷰 서버 (닫으면 꺼짐)" /min cmd /k "npx next start -p 3000"
 node scripts\funnel.mjs 3000
