@@ -17,7 +17,16 @@ export function AuthForm({ next }: { next: string }) {
     setError('');
     setBusy(true);
     try {
-      await api(`/api/auth/${mode}`, { method: 'POST', json: { email, name, password } });
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 20000);
+      try {
+        await api(`/api/auth/${mode}`, { method: 'POST', json: { email, name, password }, signal: controller.signal });
+      } catch (cause) {
+        throw controller.signal.aborted ? new Error('서버가 응답하지 않습니다. 서버 창이 켜져 있는지, 주소가 맞는지 확인해 주세요.') : cause;
+      } finally { clearTimeout(timer); }
+      // Make sure the browser actually kept the login before moving on.
+      const me = await api<{ user: { name: string } | null }>('/api/auth/me', { cache: 'no-store' });
+      if (!me.user) throw new Error('브라우저가 로그인 정보를 저장하지 못했습니다. 쿠키 차단을 끄거나, 다른 브라우저(Chrome·Edge)로 같은 주소를 열어 주세요.');
       window.location.href = next;
     } catch (cause) {
       setError((cause as Error).message);
