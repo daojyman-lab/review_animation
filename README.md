@@ -22,6 +22,16 @@ npm.cmd run seed
 - 애니메이터: `animator@demo.local` / `demo1234`
 - 리드 리뷰어: `lead@demo.local` / `demo1234`
 
+### 내 PC로 무료 외부 공개 (Windows)
+
+`share-online.bat`을 더블클릭하면 서버를 켜고 Cloudflare 무료 터널로 `https://○○○.trycloudflare.com` 주소를 만들어 클립보드에 복사합니다. 팀원과 외부 리뷰어는 이 주소로 접속합니다.
+
+- PC와 두 개의 검은 창이 켜져 있는 동안만 접속됩니다.
+- 실행할 때마다 주소가 바뀌니 새 주소를 다시 보내야 합니다(공유 링크도 새 주소 기준으로 바뀝니다).
+- 코드를 새로 받은 뒤에는 `update.bat`을 한 번 실행하세요.
+
+### 서버 배포
+
 배포용으로는 `npm run build` 후 `npm start`, 또는 `Dockerfile`을 사용합니다. 컨테이너는 `/data`에 데이터를 저장하니 볼륨을 연결하세요. HTTPS 뒤에서 운영하면 `COOKIE_SECURE=1`을 설정합니다. ffprobe가 설치되어 있으면 업로드한 MP4의 프레임 수를 서버에서 다시 셉니다(Dockerfile에 포함). 없으면 브라우저가 잰 길이를 씁니다.
 
 ## 기능
