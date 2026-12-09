@@ -528,7 +528,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
   // ----- derived for render -----
   const versionFeedback = useMemo(() => data && version ? topLevel(data.feedback).filter((item) => item.versionId === version.id) : [], [data, version]);
   const carried = useMemo(() => data && version ? carriedTodos(data.feedback, data.versions, version) : [], [data, version]);
-  const markers: Marker[] = versionFeedback.filter((item) => item.frame !== null).map((item) => ({ id: item.id, frame: item.frame!, done: item.done, sketch: item.strokes.length > 0 }));
+  const markers: Marker[] = versionFeedback.filter((item) => item.frame !== null).map((item) => ({ id: item.id, frame: item.frame!, done: item.done, sketch: item.strokes.length > 0 || !!item.image }));
   const badges: Record<string, number> = {};
   for (const segment of segments) {
     const keys = new Set(motionKeys(segment));
@@ -539,6 +539,9 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
   const shownStrokes = playing || !view ? [] : versionFeedback
     .filter((item) => item.frame === frame && item.strokes.length > 0 && (item.viewId === view.id || (item.viewId === null && view.primary)))
     .map((item) => ({ strokes: item.strokes, highlight: item.id === activeId }));
+  const shownImages = playing || !view ? [] : versionFeedback
+    .filter((item) => item.frame === frame && item.image && (item.viewId === view.id || (item.viewId === null && view.primary)))
+    .map((item) => ({ key: item.id, ...item.image!, src: withShare(item.image!.src, shareToken), highlight: item.id === activeId }));
   const liveInk = !view || !version ? [] : Object.entries(live.ink).filter(([, item]) => item.versionId === version.id && item.viewId === view.id && item.frame === frame);
   if (!playing) for (const [, item] of liveInk) shownStrokes.push({ strokes: item.strokes, highlight: true });
   const outOfRange = view && !main.player.covers(frame) ? `${view.name} 시점은 ${main.player.first}–${main.player.last}f 범위만 있습니다` : null;
@@ -666,7 +669,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
               width={view.width} height={view.height} outOfRange={outOfRange}
               label={<><span className="tag">V{version.number}</span>{version.views.length > 1 && <span className="tag">{view.name}</span>}{selectedSegment && <span className="tag">{selectedSegment.name}</span>}</>}
               readout={compareView ? `${frame}f` : null}
-              drawing={drawing} shownStrokes={shownStrokes} pending={pending} color={color} brush={brush}
+              drawing={drawing} shownStrokes={shownStrokes} shownImages={shownImages} pending={pending} color={color} brush={brush}
               onStroke={(stroke) => setPending((list) => [...list, stroke])} paintOverlay={paintMain} onPick={pathEdit ? pickPoint : undefined}
               onDraft={(stroke) => { draft.current = stroke; if (stroke) shareInk(); }}>
               {pathEdit && <div className="stage-hint"><I.Pen size={12} />{pathLayers.find((layer) => layer.id === pathEdit.id)?.name} · 클릭해서 {frame}f 위치 찍기 <span className="kbd">Del</span> 지우기</div>}

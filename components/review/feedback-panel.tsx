@@ -152,8 +152,10 @@ function Item({ item, data, active, onOpen, carried, originLabel, motionLabel, o
       {carried && originLabel && <span className="frame-tag origin" title="작성된 버전과 프레임">{originLabel}</span>}
       {!carried && item.frame !== null && <span className="frame-tag">{item.frame}f</span>}
       {motionLabel && <span className="frame-tag seg-tag">{carried ? motionLabel : `구간 · ${motionLabel}`}</span>}
-      {item.strokes.length > 0 && <span className="frame-tag seg-tag"><Pen size={11} />&nbsp;스케치</span>}
+      {(item.strokes.length > 0 || item.image) && <span className="frame-tag seg-tag"><Pen size={11} />&nbsp;스케치</span>}
       {item.external && <span className="frame-tag ext">외부</span>}
+      {item.source && <span className={`frame-tag src-${item.source}`}>{item.source === 'discord' ? '디스코드' : '싱크스케치'}</span>}
+      {!carried && item.frame === null && !item.motionId && <span className="frame-tag seg-tag">작업 전체</span>}
       {item.done && <span className="frame-tag seg-tag" style={{ color: 'var(--ok)' }}>완료</span>}
     </div>
     {item.text && <div className="fb-text">{item.text}</div>}

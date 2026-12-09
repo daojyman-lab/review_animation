@@ -7,10 +7,18 @@ type VersionRow = { id: string; number: number; status: string; published: numbe
 type ViewRow = { id: string; version_id: string; name: string; frame_count: number; width: number; height: number; frame_offset: number; is_primary: number; has_thumb: number };
 type SegmentRow = { id: string; version_id: string; motion_id: string; merged_from: string; name: string; start_frame: number; end_frame: number; memo: string; color: number };
 type FeedbackRow = { id: string; version_id: string; view_id: string | null; frame: number | null; motion_id: string | null; parent_id: string | null; text: string; strokes: string;
-  author_id: string | null; guest_name: string | null; done: number; done_version_id: string | null; created_at: number };
+  author_id: string | null; guest_name: string | null; source: string | null; image: string | null; done: number; done_version_id: string | null; created_at: number };
 type RefRow = { id: string; motion_id: string | null; kind: Reference['kind']; title: string; url: string; start_sec: number | null; end_sec: number | null; embeddable: number };
 
 const placeholders = (n: number) => Array.from({ length: n }, () => '?').join(',');
+
+function imageOf(feedbackId: string, value: string | null): Feedback['image'] {
+  if (!value) return null;
+  try {
+    const { x, y, w, h } = JSON.parse(value) as { x: number; y: number; w: number; h: number };
+    return { src: `/api/feedback/${feedbackId}/image`, x, y, w, h };
+  } catch { return null; }
+}
 
 export function folderPath(folderId: string | null): string[] {
   const names: string[] = [];
@@ -71,13 +79,15 @@ export function workPayload(workId: string, access: Access, guestName: string | 
   let feedbackRows = allVersionIds.length
     ? all<FeedbackRow>(`SELECT * FROM feedback WHERE version_id IN (${placeholders(allVersionIds.length)}) ORDER BY created_at`, ...allVersionIds)
     : [];
-  if (guest && !settings.showTeamFeedback) feedbackRows = feedbackRows.filter((row) => row.author_id === null);
+  if (guest && !settings.showTeamFeedback) feedbackRows = feedbackRows.filter((row) => row.author_id === null && !row.source);
   const names = userNames([...new Set(feedbackRows.map((row) => row.author_id).filter((value): value is string => !!value))]);
   const viewerId = access.kind === 'member' ? access.user.id : null;
   const feedback: Feedback[] = feedbackRows.map((row) => ({
     id: row.id, versionId: row.version_id, viewId: row.view_id, frame: row.frame, motionId: row.motion_id, parentId: row.parent_id,
     text: row.text, strokes: JSON.parse(row.strokes), author: row.author_id ? names.get(row.author_id) ?? '팀원' : `${row.guest_name ?? '외부 리뷰어'}`,
-    external: row.author_id === null, mine: viewerId !== null ? row.author_id === viewerId : (row.author_id === null && !!guestName && row.guest_name === guestName),
+    external: row.author_id === null && !row.source, source: row.source === 'syncsketch' || row.source === 'discord' ? row.source : null,
+    image: imageOf(row.id, row.image),
+    mine: viewerId !== null ? row.author_id === viewerId : (row.author_id === null && !row.source && !!guestName && row.guest_name === guestName),
     done: !!row.done, doneVersionId: row.done_version_id, createdAt: row.created_at,
   }));
 
