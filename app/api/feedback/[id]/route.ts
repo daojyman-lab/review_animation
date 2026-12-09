@@ -1,6 +1,7 @@
 import { requireMember } from '@/lib/access';
-import { get, run } from '@/lib/db';
+import { all, get, run } from '@/lib/db';
 import { body, fail, handler } from '@/lib/http';
+import { removeMedia } from '@/lib/media';
 
 function row(id: string) {
   return get<{ id: string; author_id: string | null; project_id: string; work_id: string }>(
@@ -33,5 +34,8 @@ export const DELETE = handler<{ id: string }>(async (_request, { id }) => {
   const feedback = row(id);
   const access = await requireMember(feedback.project_id);
   if (feedback.author_id !== access.user.id && !access.admin) fail(403, '작성자나 관리자만 삭제할 수 있습니다.');
+  const images = all<{ image: string }>('SELECT image FROM feedback WHERE (id = ? OR parent_id = ?) AND image IS NOT NULL', id, id)
+    .map((item) => (JSON.parse(item.image) as { file?: string }).file).filter((file): file is string => !!file && /^fbimg_[\w-]+\.png$/.test(file));
   run('DELETE FROM feedback WHERE id = ?', id);
+  await removeMedia(...images);
 });

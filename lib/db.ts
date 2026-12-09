@@ -141,6 +141,35 @@ CREATE TABLE IF NOT EXISTS trajectories (
   created_by TEXT,
   created_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS integrations (
+  project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+  discord_token TEXT,
+  discord_bot TEXT,
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sync_links (
+  id TEXT PRIMARY KEY,
+  project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+  work_id TEXT REFERENCES works(id) ON DELETE CASCADE,
+  source TEXT NOT NULL,
+  external_id TEXT NOT NULL,
+  label TEXT NOT NULL,
+  cursor TEXT,
+  meta TEXT NOT NULL DEFAULT '{}',
+  imported INTEGER NOT NULL DEFAULT 0,
+  last_sync_at INTEGER,
+  last_error TEXT,
+  created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sync_imports (
+  source TEXT NOT NULL,
+  external_id TEXT NOT NULL,
+  link_id TEXT,
+  feedback_id TEXT,
+  text TEXT,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (source, external_id)
+);
 CREATE INDEX IF NOT EXISTS idx_feedback_version ON feedback(version_id);
 CREATE INDEX IF NOT EXISTS idx_feedback_motion ON feedback(motion_id);
 CREATE INDEX IF NOT EXISTS idx_segments_version ON segments(version_id);
@@ -154,9 +183,19 @@ export function db(): DatabaseSync {
     mkdirSync(MEDIA_DIR, { recursive: true });
     const database = new DatabaseSync(path.join(DATA_DIR, 'frame-review.db'));
     database.exec(SCHEMA);
+    migrate(database);
     globalForDb.__frameReviewDb = database;
   }
   return globalForDb.__frameReviewDb;
+}
+
+/** Columns added after the first release; CREATE TABLE IF NOT EXISTS does not add them to old databases. */
+function migrate(database: DatabaseSync) {
+  const columns = (table: string) => new Set((database.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((row) => row.name));
+  const feedback = columns('feedback');
+  if (!feedback.has('source')) database.exec('ALTER TABLE feedback ADD COLUMN source TEXT');
+  // Imported sketch picture: JSON { file, x, y, w, h } with position/size normalized to the frame.
+  if (!feedback.has('image')) database.exec('ALTER TABLE feedback ADD COLUMN image TEXT');
 }
 
 export function id(prefix = ''): string {

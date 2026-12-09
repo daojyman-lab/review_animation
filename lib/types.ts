@@ -76,6 +76,10 @@ export type Feedback = {
   strokes: Stroke[];
   author: string;
   external: boolean;
+  /** Imported from another tool instead of written here. */
+  source: 'syncsketch' | 'discord' | null;
+  /** A sketch picture laid over the frame (imported SyncSketch drawings). Position and size are 0–1 of the frame. */
+  image: { src: string; x: number; y: number; w: number; h: number } | null;
   mine: boolean;
   done: boolean;
   doneVersionId: string | null;
