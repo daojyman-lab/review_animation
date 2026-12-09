@@ -45,10 +45,15 @@ export function createSession(userId: string): { token: string; expires: Date } 
 
 export async function setSessionCookie(userId: string) {
   const { token, expires } = createSession(userId);
-  // Mark the cookie secure when served over HTTPS (directly or behind a hosting proxy).
-  const proto = (await headers()).get('x-forwarded-proto');
+  // Mark the cookie secure only when the browser really is on HTTPS. The page's own origin is the
+  // best signal; a proxy header alone can claim https while the browser is on plain http (the cookie
+  // would then be dropped and login would silently loop).
+  const list = await headers();
+  const origin = list.get('origin');
+  const proto = list.get('x-forwarded-proto')?.split(',')[0].trim();
+  const https = origin && origin !== 'null' ? origin.startsWith('https://') : proto === 'https';
   (await cookies()).set(SESSION_COOKIE, token, { httpOnly: true, sameSite: 'lax', path: '/', expires,
-    secure: process.env.COOKIE_SECURE === '1' || proto === 'https' });
+    secure: process.env.COOKIE_SECURE === '1' || https });
 }
 
 export async function clearSession() {
