@@ -7,8 +7,9 @@ import { api, formatDuration, timeAgo } from '../api';
 import { Avatar, Modal, StatusPill, Toggle, useAction, useToast } from '../ui';
 import * as I from '../icons';
 import { TopBar } from './top-bar';
+import { IntegrationsDialog } from './integrations-dialog';
 
-type Dialog = null | 'folder' | 'work' | 'members' | 'share' | 'settings' | { rename: WorkCard } | { move: WorkCard } | { renameFolder: FolderNode };
+type Dialog = null | 'folder' | 'work' | 'members' | 'share' | 'settings' | 'integrations' | { rename: WorkCard } | { move: WorkCard } | { renameFolder: FolderNode };
 
 export function ProjectBrowser({ user, initial }: { user: { name: string; email: string }; initial: ProjectOverview }) {
   const [data, setData] = useState(initial);
@@ -77,6 +78,7 @@ export function ProjectBrowser({ user, initial }: { user: { name: string; email:
         <div className="side-label">프로젝트</div>
         <div className="tree-item" onClick={() => setDialog('members')}><span className="twisty" /><I.Users size={15} />참여자<span className="count">{data.members.length}</span></div>
         {data.me.admin && <div className="tree-item" onClick={() => setDialog('share')}><span className="twisty" /><I.Link size={15} />공유 링크<span className="count">{data.shares.filter((share) => !share.revoked).length || ''}</span></div>}
+        {data.me.admin && <div className="tree-item" onClick={() => setDialog('integrations')}><span className="twisty" /><I.Chat size={15} />외부 피드백 가져오기</div>}
         {data.me.admin && <div className="tree-item" onClick={() => setDialog('settings')}><span className="twisty" /><I.Settings size={15} />설정 · 공개 범위</div>}
       </aside>
       <main className="browser-main">
@@ -163,6 +165,7 @@ export function ProjectBrowser({ user, initial }: { user: { name: string; email:
     </Modal>}
     {dialog === 'members' && <MembersDialog data={data} onClose={() => setDialog(null)} reload={reload} />}
     {dialog === 'share' && <ShareDialog data={data} pathOf={pathOf} onClose={() => setDialog(null)} reload={reload} />}
+    {dialog === 'integrations' && <IntegrationsDialog data={data} onClose={() => setDialog(null)} reload={reload} />}
     {dialog === 'settings' && <SettingsDialog data={data} onClose={() => setDialog(null)} reload={reload} />}
   </div>;
 }

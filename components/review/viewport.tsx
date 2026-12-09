@@ -16,6 +16,8 @@ type Props = {
   outOfRange?: string | null;
   drawing?: boolean;
   shownStrokes?: { strokes: Stroke[]; highlight?: boolean }[];
+  /** Sketch pictures laid over the frame (imported drawings); x/y/w/h are 0–1 of the frame. */
+  shownImages?: { key: string; src: string; x: number; y: number; w: number; h: number; highlight?: boolean }[];
   pending?: Stroke[];
   onStroke?: (stroke: Stroke) => void;
   /** The stroke being drawn right now (null when the pen lifts), for live sharing. */
@@ -49,7 +51,7 @@ function paint(ctx: CanvasRenderingContext2D, stroke: Stroke, w: number, h: numb
   ctx.stroke();
 }
 
-export function Viewport({ src, videoRef, scrubRef, onLoaded, width, height, label, readout, outOfRange, drawing, shownStrokes = [], pending = [], onStroke, onDraft, color = '#ff4d4f', brush = 4, children, paintOverlay, onPick }: Props) {
+export function Viewport({ src, videoRef, scrubRef, onLoaded, width, height, label, readout, outOfRange, drawing, shownStrokes = [], shownImages = [], pending = [], onStroke, onDraft, color = '#ff4d4f', brush = 4, children, paintOverlay, onPick }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [box, setBox] = useState({ w: 0, h: 0 });
@@ -98,6 +100,8 @@ export function Viewport({ src, videoRef, scrubRef, onLoaded, width, height, lab
     <div className="frame-box" style={{ width: box.w, height: box.h }}>
       <video key={src} ref={videoRef} src={src} preload="auto" playsInline muted onLoadedMetadata={onLoaded} disablePictureInPicture />
       {scrubRef && <canvas key={`scrub-${src}`} ref={scrubRef} className="scrub-frame" style={{ visibility: 'hidden' }} />}
+      {shownImages.map((image) => <img key={image.key} src={image.src} alt="" className="sketch-image" draggable={false}
+        style={{ left: `${image.x * 100}%`, top: `${image.y * 100}%`, width: `${image.w * 100}%`, height: `${image.h * 100}%`, opacity: image.highlight ? 1 : 0.6 }} />)}
       <canvas ref={canvas} className={drawing || onPick ? 'drawing' : ''} style={{ pointerEvents: drawing || onPick ? 'auto' : 'none' }}
         onPointerDown={(event) => {
           if (onPick) { const [x, y] = point(event); onPick(x, y); return; }
