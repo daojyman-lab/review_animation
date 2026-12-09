@@ -362,6 +362,10 @@ input[type="checkbox"] { accent-color: var(--accent-2); width: 15px; height: 15p
 .ref-card-body .yt { aspect-ratio: 16/9; width: 100%; }
 .ref-card-body iframe { border: 0; width: 100%; height: 100%; display: block; }
 .ref-card-body .link-frame { aspect-ratio: 4/3; }
+.ref-video { position: relative; }
+.ref-video video { display: block; width: 100%; max-height: 360px; background: #000; }
+.ref-video-speed { position: absolute; top: 6px; right: 6px; display: flex; gap: 2px; opacity: .85; }
+.ref-video-speed .btn { padding: 0 6px; height: 22px; font: 11px var(--mono); }
 .ref-card-foot { padding: 6px 10px; font: 11px var(--mono); color: var(--muted); display: flex; gap: 6px; align-items: center; }
 .ref-list-item { display: flex; align-items: center; gap: 10px; padding: 8px; border-radius: 8px; }
 .ref-list-item:hover { background: var(--panel-2); }

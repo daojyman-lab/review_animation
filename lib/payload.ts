@@ -93,7 +93,7 @@ export function workPayload(workId: string, access: Access, guestName: string | 
 
   const references: Reference[] = all<RefRow>('SELECT * FROM refs WHERE work_id = ? ORDER BY created_at', workId).map((row) => ({
     id: row.id, motionId: row.motion_id, kind: row.kind, title: row.title,
-    url: row.kind === 'image' ? `/api/refs/${row.id}/file` : row.url, start: row.start_sec, end: row.end_sec, embeddable: !!row.embeddable,
+    url: row.kind === 'image' || row.kind === 'video' ? `/api/refs/${row.id}/file` : row.url, start: row.start_sec, end: row.end_sec, embeddable: !!row.embeddable,
   }));
 
   const member = access.kind === 'member';

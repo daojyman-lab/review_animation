@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Reference, Segment } from '@/lib/types';
 import { withShare } from '../api';
-import { External, Globe, Image as ImageIcon, Trash, X, Youtube } from '../icons';
+import { External, Film, Globe, Image as ImageIcon, Trash, X, Youtube } from '../icons';
 
 declare global {
   interface Window { YT?: { Player: new (el: HTMLElement, options: object) => YTPlayer }; onYouTubeIframeAPIReady?: () => void }
@@ -55,11 +55,40 @@ export function YouTubeLoop({ videoId, start, end }: { videoId: string; start: n
   return <div className="yt" ref={host} />;
 }
 
+/** Uploaded reference clip: muted, loops the chosen range, with slow-motion speeds. */
+export function VideoLoop({ src, start, end }: { src: string; start: number | null; end: number | null }) {
+  const video = useRef<HTMLVideoElement>(null);
+  const [rate, setRate] = useState(1);
+  useEffect(() => {
+    const el = video.current;
+    if (!el) return;
+    const from = start ?? 0;
+    let raf = 0;
+    const tick = () => {
+      if (end !== null && el.currentTime >= end) el.currentTime = from;
+      raf = requestAnimationFrame(tick);
+    };
+    const onMeta = () => { if (from > 0) el.currentTime = from; };
+    const onEnded = () => { el.currentTime = from; void el.play().catch(() => undefined); };
+    el.addEventListener('loadedmetadata', onMeta);
+    el.addEventListener('ended', onEnded);
+    raf = requestAnimationFrame(tick);
+    return () => { cancelAnimationFrame(raf); el.removeEventListener('loadedmetadata', onMeta); el.removeEventListener('ended', onEnded); };
+  }, [src, start, end]);
+  useEffect(() => { if (video.current) video.current.playbackRate = rate; }, [rate]);
+  return <div className="ref-video">
+    <video ref={video} src={src} muted autoPlay playsInline controls preload="auto" />
+    <div className="ref-video-speed">{[0.25, 0.5, 1].map((value) =>
+      <button key={value} className={`btn sm${rate === value ? ' active' : ''}`} onClick={() => setRate(value)}>{value}x</button>)}
+    </div>
+  </div>;
+}
+
 const fmt = (seconds: number | null) => seconds === null ? '끝' : `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}${seconds % 1 ? `.${Math.round((seconds % 1) * 10)}` : ''}`;
 
 export function RefCard({ item, onClose, token, scopeLabel }: { item: Reference; onClose?: () => void; token: string | null; scopeLabel: string }) {
-  const icon = item.kind === 'youtube' ? <Youtube size={14} /> : item.kind === 'image' ? <ImageIcon size={14} /> : <Globe size={14} />;
-  const href = item.kind === 'youtube' ? `https://www.youtube.com/watch?v=${item.url}&t=${Math.floor(item.start ?? 0)}` : item.kind === 'image' ? withShare(item.url, token) : item.url;
+  const icon = item.kind === 'youtube' ? <Youtube size={14} /> : item.kind === 'image' ? <ImageIcon size={14} /> : item.kind === 'video' ? <Film size={14} /> : <Globe size={14} />;
+  const href = item.kind === 'youtube' ? `https://www.youtube.com/watch?v=${item.url}&t=${Math.floor(item.start ?? 0)}` : item.kind === 'image' || item.kind === 'video' ? withShare(item.url, token) : item.url;
   return <div className="ref-card">
     <div className="ref-card-head">{icon}<span title={item.title}>{item.title}</span>
       <a className="btn ghost icon sm" href={href} target="_blank" rel="noreferrer" title="새 탭에서 열기"><External size={13} /></a>
@@ -68,6 +97,7 @@ export function RefCard({ item, onClose, token, scopeLabel }: { item: Reference;
     <div className="ref-card-body">
       {item.kind === 'youtube' && <YouTubeLoop videoId={item.url} start={item.start} end={item.end} />}
       {item.kind === 'image' && <img src={withShare(item.url, token)} alt={item.title} />}
+      {item.kind === 'video' && <VideoLoop src={withShare(item.url, token)} start={item.start} end={item.end} />}
       {item.kind === 'link' && (item.embeddable
         ? <div className="link-frame"><iframe src={item.url} title={item.title} sandbox="allow-scripts allow-same-origin allow-popups" /></div>
         : <div style={{ padding: 16, display: 'grid', gap: 8, background: 'var(--panel)' }}>
@@ -77,7 +107,7 @@ export function RefCard({ item, onClose, token, scopeLabel }: { item: Reference;
     </div>
     <div className="ref-card-foot">
       <span>{scopeLabel}</span>
-      {item.kind === 'youtube' && <><span className="spacer" /><span>반복 {fmt(item.start ?? 0)}–{fmt(item.end)}</span></>}
+      {(item.kind === 'youtube' || item.kind === 'video') && <><span className="spacer" /><span>반복 {fmt(item.start ?? 0)}–{fmt(item.end)}</span></>}
     </div>
   </div>;
 }
@@ -102,7 +132,7 @@ type PanelProps = {
 };
 
 export function ReferencesPanel({ references, segments, selectedMotion, canEdit, token, hidden, onToggleHidden, onAdd, onDelete }: PanelProps) {
-  const [mode, setMode] = useState<'url' | 'image'>('url');
+  const [mode, setMode] = useState<'url' | 'image' | 'video'>('url');
   const [url, setUrl] = useState('');
   const [title, setTitle] = useState('');
   const [start, setStart] = useState('');
@@ -122,12 +152,13 @@ export function ReferencesPanel({ references, segments, selectedMotion, canEdit,
 
   async function submit() {
     const form = new FormData();
-    if (mode === 'image') {
+    if (mode !== 'url') {
       const chosen = file.current?.files?.[0];
       if (!chosen) return;
       form.set('file', chosen);
-    } else {
-      form.set('url', url);
+    }
+    if (mode === 'video' || mode === 'url') {
+      if (mode === 'url') form.set('url', url);
       const s = parseTime(start); const e = parseTime(end);
       if (s !== null) form.set('start', String(s));
       if (e !== null) form.set('end', String(e));
@@ -143,7 +174,7 @@ export function ReferencesPanel({ references, segments, selectedMotion, canEdit,
   return <div className="side-scroll">
     {canEdit && <div className="side-section" style={{ display: 'grid', gap: 8 }}>
       <h4>레퍼런스 추가</h4>
-      <div className="tabs"><button aria-selected={mode === 'url'} onClick={() => setMode('url')}>유튜브 · 링크</button><button aria-selected={mode === 'image'} onClick={() => setMode('image')}>포즈 이미지</button></div>
+      <div className="tabs"><button aria-selected={mode === 'url'} onClick={() => setMode('url')}>유튜브 · 링크</button><button aria-selected={mode === 'video'} onClick={() => setMode('video')}>영상 파일</button><button aria-selected={mode === 'image'} onClick={() => setMode('image')}>포즈 이미지</button></div>
       {mode === 'url' ? <>
         <input className="input sm" placeholder="https://youtube.com/watch?v=… 또는 웹 주소" value={url} onChange={(event) => setUrl(event.target.value)} />
         {isYoutube && <div className="row">
@@ -151,7 +182,14 @@ export function ReferencesPanel({ references, segments, selectedMotion, canEdit,
           <span className="muted">–</span>
           <input className="input sm" placeholder="끝 0:18" value={end} onChange={(event) => setEnd(event.target.value)} />
         </div>}
-      </> : <input ref={file} type="file" accept="image/png,image/jpeg,image/gif,image/webp" className="input sm" style={{ paddingTop: 3 }} />}
+      </> : mode === 'video' ? <>
+        <input key="video" ref={file} type="file" accept="video/mp4,video/webm,video/quicktime,.mp4,.mov,.m4v,.webm" className="input sm" style={{ paddingTop: 3 }} />
+        <div className="row">
+          <input className="input sm" placeholder="반복 시작 0:02 (선택)" value={start} onChange={(event) => setStart(event.target.value)} />
+          <span className="muted">–</span>
+          <input className="input sm" placeholder="끝 0:05 (선택)" value={end} onChange={(event) => setEnd(event.target.value)} />
+        </div>
+      </> : <input key="image" ref={file} type="file" accept="image/png,image/jpeg,image/gif,image/webp" className="input sm" style={{ paddingTop: 3 }} />}
       <input className="input sm" placeholder="제목 (선택)" value={title} onChange={(event) => setTitle(event.target.value)} />
       <div className="row">
         <select className="select sm" value={scope} onChange={(event) => setScope(event.target.value)}>
@@ -164,15 +202,15 @@ export function ReferencesPanel({ references, segments, selectedMotion, canEdit,
     {groups.map((group) => group.items.length > 0 && <div className="side-section" key={group.label}>
       <h4>{group.label}</h4>
       {group.items.map((item) => <div key={item.id} className="ref-list-item">
-        <span className="ref-icon">{item.kind === 'image' ? <img src={withShare(item.url, token)} alt="" /> : item.kind === 'youtube' ? <Youtube size={16} /> : <Globe size={16} />}</span>
+        <span className="ref-icon">{item.kind === 'image' ? <img src={withShare(item.url, token)} alt="" /> : item.kind === 'youtube' ? <Youtube size={16} /> : item.kind === 'video' ? <Film size={16} /> : <Globe size={16} />}</span>
         <div style={{ minWidth: 0, flex: 1 }}>
           <div style={{ fontSize: 13, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.title}</div>
-          <div className="hint">{segmentName(item.motionId)}{item.kind === 'youtube' ? ` · ${fmt(item.start ?? 0)}–${fmt(item.end)} 반복` : ''}</div>
+          <div className="hint">{segmentName(item.motionId)}{item.kind === 'youtube' || item.kind === 'video' ? ` · ${fmt(item.start ?? 0)}–${fmt(item.end)} 반복` : ''}</div>
         </div>
         <button className={`btn sm${hidden.has(item.id) ? '' : ' active'}`} onClick={() => onToggleHidden(item.id)} title="옆 패널에 띄우기">{hidden.has(item.id) ? '띄우기' : '표시 중'}</button>
         {canEdit && <button className="btn ghost icon sm" title="삭제" onClick={() => { if (confirm('레퍼런스를 삭제할까요?')) onDelete(item); }}><Trash size={13} /></button>}
       </div>)}
     </div>)}
-    {references.length === 0 && <div className="empty"><h3>레퍼런스가 없습니다</h3><span>유튜브 구간, 포즈 이미지, 참고 링크를 등록하면 영상 옆 패널에 함께 표시됩니다.</span></div>}
+    {references.length === 0 && <div className="empty"><h3>레퍼런스가 없습니다</h3><span>유튜브 구간, 영상 파일, 포즈 이미지, 참고 링크를 등록하면 영상 옆 패널에 함께 표시됩니다.</span></div>}
   </div>;
 }

@@ -8,4 +8,5 @@ export const DELETE = handler<{ id: string }>(async (_request, { id }) => {
   await requireMember(ref.project_id);
   run('DELETE FROM refs WHERE id = ?', id);
   if (ref.kind === 'image') await removeMedia(`${id}.img`);
+  if (ref.kind === 'video') await removeMedia(`${id}.vid`);
 });
