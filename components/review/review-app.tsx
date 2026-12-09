@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { STATUS_LABEL, type Feedback, type Reference, type ReviewStatus, type Segment, type Stroke, type WorkPayload } from '@/lib/types';
-import { api, withShare } from '../api';
+import { api, avatarColor, withShare } from '../api';
 import { Modal, StatusPill, useAction, useToast } from '../ui';
 import * as I from '../icons';
 import { usePlayer } from './frame-player';
@@ -15,6 +15,7 @@ import { RefCard, ReferencesPanel } from './references';
 import { AddViewDialog, NewVersionDialog } from './upload-dialogs';
 import { TrajectoryPanel, MaxImportDialog, type TrajectoryEdit } from './trajectory-panel';
 import { layersForView, paintTrajectory, PATH_COLORS, type PathRange } from './trajectory';
+import { useLive, type LiveState } from './live';
 import { addSegmentAt, carriedTodos, motionKeys, segmentAt, segmentForMotion, splitSegments, topLevel } from './logic';
 
 const SPEEDS = [0.1, 0.25, 0.5, 1, 1.5, 2];
@@ -56,7 +57,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
   const [pathEdit, setPathEdit] = useState<TrajectoryEdit | null>(null);
   const [advance, setAdvance] = useState(1);
   const [savingPath, setSavingPath] = useState(false);
-  const [menu, setMenu] = useState<'more' | 'status' | 'compare' | null>(null);
+  const [menu, setMenu] = useState<'more' | 'status' | 'compare' | 'live' | null>(null);
   const [dockOpen, setDockOpen] = useState(true);
   const [refHidden, setRefHidden] = useState<Set<string>>(new Set());
   const [refShown, setRefShown] = useState<Set<string>>(new Set());
@@ -68,6 +69,12 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
   const group = useRef(false);
   const main = usePlayer();
   const side = usePlayer();
+  const live = useLive(workId, shareToken, { onState: (state, force) => applyRemote(state, force), onChanged: () => void load() });
+  const liveRef = useRef(live);
+  liveRef.current = live;
+  const autoJoin = useRef(false);
+  /** A follower acting on their own stops mirroring the presenter until they choose to follow again. */
+  const userMove = () => { if (liveRef.current.following) liveRef.current.unfollow(); };
 
   // ----- data -----
   const load = useCallback(async (name: string | null = guestName) => {
@@ -84,6 +91,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
+    autoJoin.current = params.get('live') === '1';
     initial.current = { v: Number(params.get('v')) || undefined, s: params.get('s') ?? undefined, f: params.has('f') ? Number(params.get('f')) : undefined };
     const stored = shareToken ? localStorage.getItem(GUEST_KEY) : null;
     setGuestName(stored);
@@ -148,12 +156,14 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
 
   const seek = useCallback((target: number) => {
     const clamped = Math.max(0, Math.min(frameCount - 1 + (view?.offset ?? 0), Math.round(target)));
+    userMove();
     group.current = false;
     main.player.seek(clamped);
     if (compareView) side.player.seek(mapToCompare(clamped));
   }, [frameCount, view, compareView, main.player, side.player, mapToCompare]);
 
   const togglePlay = useCallback(() => {
+    userMove();
     if (drawing) setDrawing(false);
     if (compareView) {
       if (main.player.playing || side.player.playing) { group.current = false; main.player.pause(); side.player.pause(); }
@@ -178,9 +188,100 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
     window.history.replaceState(null, '', `${window.location.pathname}?${params}`);
   }, [version, selectedMotion, frame, playing]);
 
+  // ----- watch together -----
+  const remotePlayback = useRef<LiveState | null>(null);
+  const hiddenWarned = useRef('');
+
+  /** Mirror the presenter's screen. Playback is applied after the matching video has rendered and loaded. */
+  function applyRemote(state: LiveState, force = false) {
+    if (!data || (!force && !liveRef.current.following) || editSegments) return;
+    if (!data.versions.some((v) => v.id === state.versionId)) {
+      if (hiddenWarned.current !== state.versionId) { hiddenWarned.current = state.versionId; toast('발표자가 보고 있는 버전은 이 화면에서 볼 수 없습니다.', true); }
+      return;
+    }
+    const nextCompare = state.compare && data.versions.some((v) => v.id === state.compare!.versionId) ? state.compare : null;
+    if (state.versionId !== versionId) { setPending([]); setDrawing(false); setVersionId(state.versionId); }
+    setViewId(state.viewId);
+    setCompare((current) => current?.versionId === nextCompare?.versionId && current?.viewId === nextCompare?.viewId ? current : nextCompare);
+    setSelectedMotion(state.motion);
+    setLoop(state.loop);
+    if (main.player.rate !== state.rate) { main.player.setRate(state.rate); side.player.setRate(state.rate); }
+    remotePlayback.current = { ...state, compare: nextCompare };
+    applyPlayback();
+  }
+
+  function applyPlayback() {
+    const state = remotePlayback.current;
+    if (!state || !version || !view || version.id !== state.versionId || view.id !== state.viewId) return;
+    if (!!state.compare !== !!compareView || selectedMotion !== state.motion) return;
+    const ready = (video: HTMLVideoElement | null) => !!video && video.readyState >= 1;
+    if (!ready(main.player.video) || (compareView && !ready(side.player.video))) return;
+    remotePlayback.current = null;
+    if (state.playing) {
+      if (!playing || Math.abs(main.player.frame - state.frame) > 8) {
+        main.player.seek(state.frame);
+        if (compareView) { side.player.seek(mapToCompare(state.frame)); group.current = true; side.player.play(); }
+        main.player.play();
+      }
+    } else {
+      if (playing) { group.current = false; main.player.pause(); side.player.pause(); }
+      if (main.player.frame !== state.frame) { main.player.seek(state.frame); if (compareView) side.player.seek(mapToCompare(state.frame)); }
+    }
+  }
+  useEffect(() => { applyPlayback(); });
+
+  // Presenter: broadcast whenever what is on screen changes, plus a heartbeat while playing to correct drift.
+  const snapshot = useRef<LiveState | null>(null);
+  snapshot.current = version && view ? { versionId: version.id, viewId: view.id, compare, motion: selectedMotion, frame: main.player.frame, playing, rate: main.player.rate, loop } : null;
+  const liveKey = live.isPresenter && snapshot.current ? JSON.stringify({ ...snapshot.current, frame: playing ? -1 : frame }) : null;
+  useEffect(() => { if (liveKey && snapshot.current) live.sendState(snapshot.current); }, [liveKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    if (!live.isPresenter || !playing) return;
+    const timer = setInterval(() => { if (snapshot.current) liveRef.current.sendState(snapshot.current); }, 1000);
+    return () => clearInterval(timer);
+  }, [live.isPresenter, playing]);
+
+  // Everyone: share the sketch being drawn so others see it before it is posted.
+  const draft = useRef<Stroke | null>(null);
+  const inkShown = useRef(false);
+  function shareInk() {
+    if (!live.joined || !version || !view) return;
+    const strokes = draft.current ? [...pending, draft.current] : pending;
+    if (!strokes.length && !inkShown.current) return;
+    inkShown.current = strokes.length > 0;
+    live.sendInk(strokes.length ? { versionId: version.id, viewId: view.id, frame, strokes } : null);
+  }
+  useEffect(() => { if (!live.joined) inkShown.current = false; else shareInk(); }, [pending, frame, version?.id, view?.id, live.joined]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  function startLive(name: string | null = guestName) {
+    setMenu(null);
+    if (shareToken && !name) {
+      setDialog('guest');
+      guestRetry.current = async (entered) => { if (entered) live.join(entered); };
+      return;
+    }
+    live.join(shareToken ? name : null);
+  }
+  useEffect(() => {
+    if (!data || !autoJoin.current) return;
+    autoJoin.current = false;
+    startLive();
+  }, [data]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  function copyLiveLink() {
+    setMenu(null);
+    const url = new URL(window.location.href);
+    for (const key of ['v', 's', 'f']) url.searchParams.delete(key);
+    url.searchParams.set('live', '1');
+    const text = url.toString();
+    const fallback = () => window.prompt('이 링크를 복사해 보내세요', text);
+    if (navigator.clipboard) navigator.clipboard.writeText(text).then(() => toast('참여 링크를 복사했습니다.'), fallback); else fallback();
+  }
+
   // ----- navigation -----
   function openFeedback(item: Feedback) {
     if (!data) return;
+    userMove();
     setActiveId(item.id);
     const target = data.versions.find((v) => v.id === item.versionId);
     if (!target) return;
@@ -203,6 +304,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
 
   function switchVersion(id: string) {
     if (id === version?.id) return;
+    userMove();
     if (editSegments && !confirm('저장하지 않은 구간 편집을 버릴까요?')) return;
     const target = data?.versions.find((v) => v.id === id);
     setEditSegments(null);
@@ -220,6 +322,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
   }
 
   function selectMotion(motionId: string | null) {
+    userMove();
     setSelectedMotion(motionId);
     const segment = segments.find((s) => s.motionId === motionId);
     if (segment && compareView && compareVersion) {
@@ -246,28 +349,28 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
       : { text: input.text, frame: input.scope === 'frame' ? frame : null, motionId: here?.motionId ?? null, viewId: view.id, strokes: pending, guestName: guest } }));
     if (ok === undefined) return false;
     if (!input.parentId) { setPending([]); setDrawing(false); }
-    await load(guest ?? null);
+    await load(guest ?? null); live.notifyChanged();
     return true;
   }
 
   async function toggleDone(item: Feedback) {
     await act(() => api(`/api/feedback/${item.id}`, { method: 'PATCH', json: { done: !item.done, versionId: version?.id } }));
-    await load();
+    await load(); live.notifyChanged();
   }
   async function deleteFeedback(item: Feedback) {
     await act(() => api(`/api/feedback/${item.id}`, { method: 'DELETE' }), '삭제했습니다.');
-    await load();
+    await load(); live.notifyChanged();
   }
   async function reassign(item: Feedback, motionId: string) {
     await act(() => api(`/api/feedback/${item.id}`, { method: 'PATCH', json: { motionId } }), '할 일을 구간에 연결했습니다.');
-    await load();
+    await load(); live.notifyChanged();
   }
 
   async function setStatus(status: ReviewStatus) {
     if (!version) return;
     setMenu(null);
     await act(() => api(`/api/versions/${version.id}`, { method: 'PATCH', json: { status } }), `V${version.number}을(를) '${STATUS_LABEL[status]}'(으)로 바꿨습니다.`);
-    await load();
+    await load(); live.notifyChanged();
   }
 
   async function publish() {
@@ -275,7 +378,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
     if (editSegments) { toast('먼저 구간 편집을 저장해 주세요.', true); return; }
     if (!confirm(`V${version.number}을(를) 리뷰에 공개할까요? 공유 링크에서 이 버전이 최신으로 열립니다.`)) return;
     await act(() => api(`/api/versions/${version.id}`, { method: 'PATCH', json: { publish: true } }), `V${version.number}을(를) 리뷰에 공개했습니다.`);
-    await load();
+    await load(); live.notifyChanged();
   }
 
   async function deleteVersion() {
@@ -283,7 +386,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
     setMenu(null);
     if (!confirm(`V${version.number}과 이 버전의 피드백을 삭제할까요? 되돌릴 수 없습니다.`)) return;
     const ok = await act(() => api(`/api/versions/${version.id}`, { method: 'DELETE' }), '버전을 삭제했습니다.');
-    if (ok !== undefined) { setVersionId(null); await load(); }
+    if (ok !== undefined) { setVersionId(null); await load(); live.notifyChanged(); }
   }
 
   async function saveSegments() {
@@ -291,7 +394,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
     setSavingSegments(true);
     const ok = await act(() => api(`/api/versions/${version.id}/segments`, { method: 'PUT', json: { segments: editSegments } }), '구간을 저장했습니다.');
     setSavingSegments(false);
-    if (ok !== undefined) { setEditSegments(null); await load(); }
+    if (ok !== undefined) { setEditSegments(null); await load(); live.notifyChanged(); }
   }
 
   function startEdit() {
@@ -327,12 +430,12 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
     const ok = await act(() => api(`/api/works/${workId}/refs`, { method: 'POST', body: form }), '레퍼런스를 추가했습니다.');
     if (ok === undefined) return false;
     setDockOpen(true);
-    await load();
+    await load(); live.notifyChanged();
     return true;
   }
   async function deleteReference(item: Reference) {
     await act(() => api(`/api/refs/${item.id}`, { method: 'DELETE' }));
-    await load();
+    await load(); live.notifyChanged();
   }
 
   // Leaving the view or version ends any path editing.
@@ -343,7 +446,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
     if (!version || !view) return null;
     const result = await act(() => api<{ ids: string[] }>(`/api/versions/${version.id}/trajectories`, { method: 'POST', json: { layers: layers.map((layer) => ({ ...layer, viewId: view.id })) } }));
     if (!result) return null;
-    await load();
+    await load(); live.notifyChanged();
     return result.ids;
   }
   async function createLayer(name: string) {
@@ -353,11 +456,11 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
   }
   async function updateLayer(id: string, patch: Record<string, unknown>) {
     await act(() => api(`/api/trajectories/${id}`, { method: 'PATCH', json: patch }));
-    await load();
+    await load(); live.notifyChanged();
   }
   async function deleteLayer(id: string) {
     await act(() => api(`/api/trajectories/${id}`, { method: 'DELETE' }));
-    await load();
+    await load(); live.notifyChanged();
   }
   async function savePathEdit() {
     if (!pathEdit) return;
@@ -399,11 +502,11 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
       seek(segments[nextIndex].start);
       return;
     }
-    if (key === 'Escape') { if (drawing) setDrawing(false); else if (selectedMotion && !editSegments) setSelectedMotion(null); setMenu(null); return; }
+    if (key === 'Escape') { if (drawing) setDrawing(false); else if (selectedMotion && !editSegments) { userMove(); setSelectedMotion(null); } setMenu(null); return; }
     if ((key === 'Delete' || key === 'Backspace') && pathEdit) { event.preventDefault(); deleteKeyHere(); return; }
     if ((event.ctrlKey || event.metaKey) && key.toLowerCase() === 'z') { event.preventDefault(); setPending((list) => list.slice(0, -1)); return; }
     if (event.ctrlKey || event.metaKey || event.altKey) return;
-    if (key === 'l' || key === 'L') { setLoop((value) => !value); return; }
+    if (key === 'l' || key === 'L') { userMove(); setLoop((value) => !value); return; }
     if ((key === 'd' || key === 'D') && data?.permissions.canComment && !pathEdit) { main.player.pause(); side.player.pause(); setDrawing((value) => !value); setTab('feedback'); return; }
     if (key === 'c' || key === 'C') { event.preventDefault(); setTab('feedback'); setTimeout(() => composerRef.current?.focus(), 0); return; }
     if ((key === 's' || key === 'S') && editSegments) { splitHere(); return; }
@@ -414,7 +517,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
       return;
     }
     if (key === '?') { setDialog('help'); return; }
-    if (/^[1-9]$/.test(key) && version && version.views[Number(key) - 1]) { setViewId(version.views[Number(key) - 1].id); return; }
+    if (/^[1-9]$/.test(key) && version && version.views[Number(key) - 1]) { userMove(); setViewId(version.views[Number(key) - 1].id); return; }
   };
   useEffect(() => {
     const listener = (event: KeyboardEvent) => keyHandler.current(event);
@@ -436,6 +539,8 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
   const shownStrokes = playing || !view ? [] : versionFeedback
     .filter((item) => item.frame === frame && item.strokes.length > 0 && (item.viewId === view.id || (item.viewId === null && view.primary)))
     .map((item) => ({ strokes: item.strokes, highlight: item.id === activeId }));
+  const liveInk = !view || !version ? [] : Object.entries(live.ink).filter(([, item]) => item.versionId === version.id && item.viewId === view.id && item.frame === frame);
+  if (!playing) for (const [, item] of liveInk) shownStrokes.push({ strokes: item.strokes, highlight: true });
   const outOfRange = view && !main.player.covers(frame) ? `${view.name} 시점은 ${main.player.first}–${main.player.last}f 범위만 있습니다` : null;
   const compareOut = compareView && !side.player.covers(side.player.frame) ? `${compareView.name} 시점은 ${side.player.first}–${side.player.last}f 범위만 있습니다` : null;
   const sameVersionCompare = compareVersion?.id === version?.id;
@@ -458,6 +563,29 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
   if (!data) return <div className="empty" style={{ height: '100vh' }}><span>불러오는 중…</span></div>;
 
   const perms = data.permissions;
+  const liveCount = live.members.length;
+  const liveButton = live.joined
+    ? <div className="rel">
+      <button className="btn sm live-on" onClick={() => setMenu(menu === 'live' ? null : 'live')}><span className="live-dot" />같이 보는 중 {liveCount}<I.ChevronDown size={12} /></button>
+      {menu === 'live' && <div className="menu live-menu" style={{ right: 0, top: 36 }}>
+        <div className="live-head">{live.isPresenter ? '내 화면(재생 위치·버전·비교·스케치)을 모두가 따라봅니다.' : live.following ? `${live.presenter?.name ?? '발표자'} 님 화면을 따라보고 있어요.` : '따라보기를 멈췄어요. 내 화면은 다른 사람에게 영향을 주지 않아요.'}</div>
+        {live.members.map((member) => <div key={member.id} className="live-member">
+          <span className="avatar" style={{ background: avatarColor(member.name) }}>{member.name.slice(0, 1)}</span>
+          <span>{member.name}{member.id === live.clientId && <span className="muted"> (나)</span>}</span>
+          <span className="spacer" />
+          {member.presenter ? <span className="pill">발표자</span> : member.guest && <span className="muted" style={{ fontSize: 11 }}>외부</span>}
+        </div>)}
+        <hr />
+        {!live.isPresenter && !live.following && <button onClick={() => { live.follow(); setMenu(null); }}><I.Users size={14} />다시 따라보기</button>}
+        {!live.isPresenter && <button onClick={() => { live.take(); setMenu(null); }}><I.Play size={14} />내가 발표하기</button>}
+        <button onClick={copyLiveLink}><I.Link size={14} />참여 링크 복사</button>
+        <button onClick={() => { live.leave(); setMenu(null); }} style={{ color: 'var(--danger)' }}><I.X size={14} />같이 보기 나가기</button>
+        {perms.member && <span className="hint">외부 리뷰어는 공유 링크로 이 작업을 열면 참여 버튼이 보여요.</span>}
+      </div>}
+    </div>
+    : <button className={`btn sm${liveCount ? ' live-invite' : ''}`} onClick={() => startLive()} title="같은 화면을 실시간으로 함께 보며 리뷰합니다" disabled={!live.online}>
+      {liveCount ? <><span className="live-dot" />{liveCount}명이 같이 보는 중 · 참여</> : <><I.Users size={13} />같이 보기</>}
+    </button>;
   const header = <header className="review-top">
     {back && <Link className="btn ghost icon" href={back.href} title={back.label}><I.ChevronLeft /></Link>}
     {headerExtra}
@@ -470,7 +598,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
         className={`version-tab${v.id === version?.id ? ' active' : ''}${compareVersion?.id === v.id && !sameVersionCompare ? ' compare' : ''}`}
         title={`${v.published ? STATUS_LABEL[v.status] : '초안'} · Shift+클릭으로 비교`}
         onClick={(event) => {
-          if (event.shiftKey && v.id !== version?.id) { setCompare({ versionId: v.id, viewId: null }); setEditSegments(null); }
+          if (event.shiftKey && v.id !== version?.id) { userMove(); setCompare({ versionId: v.id, viewId: null }); setEditSegments(null); }
           else switchVersion(v.id);
         }}>
         <span className={`dot ${v.published ? v.status : 'draft'}`} />V{v.number}
@@ -478,12 +606,13 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
     </div>}
     {perms.canUpload && <button className="btn sm" onClick={() => setDialog('version')}><I.Upload size={13} />새 버전</button>}
     <span className="spacer" />
+    {liveButton}
     {version && data.versions.length > 1 && <div className="rel">
       {compareVersion && !sameVersionCompare
-        ? <button className="btn sm active" onClick={() => setCompare(null)}><I.Columns size={13} />V{compareVersion.number}과 비교 중<I.X size={12} /></button>
+        ? <button className="btn sm active" onClick={() => { userMove(); setCompare(null); }}><I.Columns size={13} />V{compareVersion.number}과 비교 중<I.X size={12} /></button>
         : <button className="btn sm" onClick={() => setMenu(menu === 'compare' ? null : 'compare')}><I.Columns size={13} />버전 비교</button>}
       {menu === 'compare' && <div className="menu" style={{ right: 0, top: 36 }}>
-        {data.versions.filter((v) => v.id !== version.id).map((v) => <button key={v.id} onClick={() => { setCompare({ versionId: v.id, viewId: null }); setMenu(null); setEditSegments(null); }}>
+        {data.versions.filter((v) => v.id !== version.id).map((v) => <button key={v.id} onClick={() => { userMove(); setCompare({ versionId: v.id, viewId: null }); setMenu(null); setEditSegments(null); }}>
           V{v.number} <span className="spacer" /><StatusPill status={v.status} published={v.published} /></button>)}
       </div>}
     </div>}
@@ -517,7 +646,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
         <h3>{perms.member ? '아직 올린 영상이 없습니다' : '공개된 버전이 없습니다'}</h3>
         {perms.canUpload && <><span>30fps MP4를 올리면 V1 초안이 만들어집니다.</span><button className="btn primary" onClick={() => setDialog('version')}><I.Upload size={14} />V1 올리기</button></>}
       </div>
-      {dialog === 'version' && <NewVersionDialog workId={workId} nextNumber={1} onClose={() => setDialog(null)} onDone={async (id) => { setDialog(null); await load(); setVersionId(id); setTab('segments'); }} />}
+      {dialog === 'version' && <NewVersionDialog workId={workId} nextNumber={1} onClose={() => setDialog(null)} onDone={async (id) => { setDialog(null); await load(); live.notifyChanged(); setVersionId(id); setTab('segments'); }} />}
     </div>;
   }
 
@@ -539,8 +668,18 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
               label={<><span className="tag">V{version.number}</span>{version.views.length > 1 && <span className="tag">{view.name}</span>}{selectedSegment && <span className="tag">{selectedSegment.name}</span>}</>}
               readout={compareView ? `${frame}f` : null}
               drawing={drawing} shownStrokes={shownStrokes} pending={pending} color={color} brush={brush}
-              onStroke={(stroke) => setPending((list) => [...list, stroke])} paintOverlay={paintMain} onPick={pathEdit ? pickPoint : undefined}>
+              onStroke={(stroke) => setPending((list) => [...list, stroke])} paintOverlay={paintMain} onPick={pathEdit ? pickPoint : undefined}
+              onDraft={(stroke) => { draft.current = stroke; if (stroke) shareInk(); }}>
               {pathEdit && <div className="stage-hint"><I.Pen size={12} />{pathLayers.find((layer) => layer.id === pathEdit.id)?.name} · 클릭해서 {frame}f 위치 찍기 <span className="kbd">Del</span> 지우기</div>}
+              {live.joined && <div className="live-pill">
+                <span className="live-dot" />
+                {live.isPresenter
+                  ? <span><b>발표 중</b> · {live.members.length - 1}명이 내 화면을 보고 있어요</span>
+                  : live.following
+                    ? <span><b>{live.presenter?.name ?? '발표자'}</b> 님 화면을 따라보는 중</span>
+                    : <><span>따라보기를 멈췄어요</span><button className="btn sm" onClick={() => live.follow()}>다시 따라보기</button></>}
+                {liveInk.length > 0 && !playing && <span className="muted">· {liveInk.map(([, item]) => item.name).filter(Boolean).join(', ')} 그리는 중</span>}
+              </div>}
               {drawing && <div className="draw-bar">
                 {COLORS.map((value) => <button key={value} className={`swatch${color === value ? ' active' : ''}`} style={{ background: value }} onClick={() => setColor(value)} aria-label={value} />)}
                 <div style={{ height: 1, background: 'var(--line)', margin: '2px 0' }} />
@@ -550,11 +689,11 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
               </div>}
               {drawing && <div className="stage-hint"><I.Pen size={12} />{frame}f에 스케치 중 · 코멘트와 함께 등록하세요 <span className="kbd">Esc</span></div>}
               {!compareView && version.views.length > 1 && <div className="view-strip">
-                {version.views.map((item, index) => <button key={item.id} className={`view-thumb${item.id === view.id ? ' active' : ''}`} onClick={() => { main.player.frame = frame; setViewId(item.id); }} title={`${item.name} (${index + 1})`}>
+                {version.views.map((item, index) => <button key={item.id} className={`view-thumb${item.id === view.id ? ' active' : ''}`} onClick={() => { userMove(); main.player.frame = frame; setViewId(item.id); }} title={`${item.name} (${index + 1})`}>
                   {item.hasThumb ? <img src={thumbUrl(item.id)} alt="" /> : <div className="ph" />}<span>{item.name}{item.offset ? ` · +${item.offset}f` : ''}</span>
                 </button>)}
                 <button className="view-thumb" style={{ display: 'grid', placeItems: 'center', minHeight: 60, color: 'var(--text-2)' }}
-                  onClick={() => setCompare({ versionId: version.id, viewId: version.views.find((item) => item.id !== view.id)?.id ?? null })}>
+                  onClick={() => { userMove(); setCompare({ versionId: version.id, viewId: version.views.find((item) => item.id !== view.id)?.id ?? null }); }}>
                   <span style={{ background: 'transparent', textAlign: 'center' }}><I.Columns size={14} /><br />시점 나란히</span>
                 </button>
               </div>}
@@ -564,11 +703,11 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
               label={<>
                 <span className="tag compare">V{compareVersion.number}</span>
                 {compareVersion.views.length > 1
-                  ? <select className="select sm" style={{ width: 'auto', height: 24 }} value={compareView.id} onChange={(event) => setCompare({ versionId: compareVersion.id, viewId: event.target.value })}>
+                  ? <select className="select sm" style={{ width: 'auto', height: 24 }} value={compareView.id} onChange={(event) => { userMove(); setCompare({ versionId: compareVersion.id, viewId: event.target.value }); }}>
                     {compareVersion.views.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
                   : <span className="tag">{compareView.name}</span>}
                 {compareSegment ? <span className="tag">{compareSegment.name} · {compareSegment.start}–{compareSegment.end}f</span> : selectedSegment && <span className="tag" style={{ color: 'var(--warn)' }}>대응 구간 없음</span>}
-                <button className="btn sm" style={{ height: 24 }} onClick={() => setCompare(null)}><I.X size={12} /></button>
+                <button className="btn sm" style={{ height: 24 }} onClick={() => { userMove(); setCompare(null); }}><I.X size={12} /></button>
               </>} />}
           </div>
           <div className="transport">
@@ -587,9 +726,9 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
               {hereSegment ? <>{hereSegment.name} <span className="mono">{frame - hereSegment.start + 1}/{hereSegment.end - hereSegment.start + 1}</span></> : '구간 밖'}
             </span>
             <span className="spacer" />
-            {selectedSegment && <button className="btn sm active" onClick={() => setSelectedMotion(null)} title="구간 반복 해제 (Esc)">{selectedSegment.name}만 재생<I.X size={12} /></button>}
-            <button className={`btn icon${loop ? ' active' : ''}`} onClick={() => setLoop(!loop)} title="반복 재생 (L)" aria-pressed={loop}><I.Loop size={15} /></button>
-            <select className="speed" value={main.player.rate} onChange={(event) => { const rate = Number(event.target.value); main.player.setRate(rate); side.player.setRate(rate); }} title="재생 속도">
+            {selectedSegment && <button className="btn sm active" onClick={() => { userMove(); setSelectedMotion(null); }} title="구간 반복 해제 (Esc)">{selectedSegment.name}만 재생<I.X size={12} /></button>}
+            <button className={`btn icon${loop ? ' active' : ''}`} onClick={() => { userMove(); setLoop(!loop); }} title="반복 재생 (L)" aria-pressed={loop}><I.Loop size={15} /></button>
+            <select className="speed" value={main.player.rate} onChange={(event) => { userMove(); const rate = Number(event.target.value); main.player.setRate(rate); side.player.setRate(rate); }} title="재생 속도">
               {SPEEDS.map((value) => <option key={value} value={value}>{value}×</option>)}
             </select>
             <button className={`btn sm${muted ? '' : ' active'}`} onClick={() => setMuted(!muted)} title="소리">{muted ? '음소거' : '소리 켬'}</button>
@@ -631,9 +770,9 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
     </div>
     <MuteSync muted={muted} video={main.player.video} />
     {dialog === 'version' && <NewVersionDialog workId={workId} nextNumber={(data.versions.at(-1)?.number ?? 0) + 1} onClose={() => setDialog(null)}
-      onDone={async (id) => { setDialog(null); setCompare(null); await load(); setVersionId(id); setTab('segments'); toast('초안을 만들었습니다. 구간을 확인하고 공개하세요.'); }} />}
+      onDone={async (id) => { setDialog(null); setCompare(null); await load(); live.notifyChanged(); setVersionId(id); setTab('segments'); toast('초안을 만들었습니다. 구간을 확인하고 공개하세요.'); }} />}
     {dialog === 'view' && <AddViewDialog versionId={version.id} versionNumber={version.number} onClose={() => setDialog(null)}
-      onDone={async (id) => { setDialog(null); main.player.frame = frame; await load(); setViewId(id); toast('카메라 시점을 추가했습니다.'); }} />}
+      onDone={async (id) => { setDialog(null); main.player.frame = frame; await load(); live.notifyChanged(); setViewId(id); toast('카메라 시점을 추가했습니다.'); }} />}
     {dialog === 'maxImport' && <MaxImportDialog view={view} onClose={() => setDialog(null)} onImport={async (layers) => {
       const ids = await addLayers(layers);
       if (ids) toast(`궤적 ${ids.length}개를 가져왔습니다.`);
