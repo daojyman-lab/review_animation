@@ -60,7 +60,10 @@ export type Version = {
   trajectories: Trajectory[];
 };
 
-export type Stroke = { color: string; width: number; points: [number, number][] };
+export type StrokeTool = 'pen' | 'line' | 'arrow' | 'rect' | 'ellipse';
+/** A sketch mark. Shapes (line/arrow/rect/ellipse) keep two points: start and end. `opacity` is 0–1 (default 1). */
+export type Stroke = { color: string; width: number; points: [number, number][]; tool?: StrokeTool; opacity?: number };
+export const STROKE_TOOLS: StrokeTool[] = ['pen', 'line', 'arrow', 'rect', 'ellipse'];
 
 export type Feedback = {
   id: string;

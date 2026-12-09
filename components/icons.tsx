@@ -37,3 +37,11 @@ export const Users = ({ size, ...p }: P) => <svg {...base(size)} {...p}><path d=
 export const Settings = ({ size, ...p }: P) => <svg {...base(size)} {...p}><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" /></svg>;
 export const External = ({ size, ...p }: P) => <svg {...base(size)} {...p}><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6M15 3h6v6M10 14L21 3" /></svg>;
 export const Reply = ({ size, ...p }: P) => <svg {...base(size)} {...p}><path d="M9 17l-5-5 5-5" /><path d="M20 18v-2a4 4 0 0 0-4-4H4" /></svg>;
+export const Redo = ({ size, ...p }: P) => <svg {...base(size)} {...p}><path d="M15 14l5-5-5-5" /><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13" /></svg>;
+export const Line = ({ size, ...p }: P) => <svg {...base(size)} {...p}><path d="M5 19L19 5" /></svg>;
+export const Arrow = ({ size, ...p }: P) => <svg {...base(size)} {...p}><path d="M5 19L19 5M10 5h9v9" /></svg>;
+export const Square = ({ size, ...p }: P) => <svg {...base(size)} {...p}><rect x="4" y="5" width="16" height="14" rx="1.5" /></svg>;
+export const Circle = ({ size, ...p }: P) => <svg {...base(size)} {...p}><ellipse cx="12" cy="12" rx="8.5" ry="7" /></svg>;
+export const Eyedropper = ({ size, ...p }: P) => <svg {...base(size)} {...p}><path d="M14.5 4.5l5 5M12 7l5 5-8.5 8.5H4v-4.5z" /><path d="M15.5 3.5a2.1 2.1 0 0 1 3 0l2 2a2.1 2.1 0 0 1 0 3L18 11l-5-5z" fill="currentColor" stroke="none" /></svg>;
+export const Layout = ({ size, ...p }: P) => <svg {...base(size)} {...p}><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M12 4v16M12 12h9" /></svg>;
+export const Eraser = ({ size, ...p }: P) => <svg {...base(size)} {...p}><path d="M20 20H9l-5-5a2 2 0 0 1 0-2.8l9.2-9.2a2 2 0 0 1 2.8 0l4 4a2 2 0 0 1 0 2.8L11 19" /><path d="M7 10l7 7" /></svg>;

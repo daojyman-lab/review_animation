@@ -1,7 +1,7 @@
 import { tokenFrom, versionAccess } from '@/lib/access';
 import { get, id as newId, now, run } from '@/lib/db';
 import { body, fail, handler } from '@/lib/http';
-import type { Stroke } from '@/lib/types';
+import { STROKE_TOOLS, type Stroke, type StrokeTool } from '@/lib/types';
 
 type Input = { text?: string; frame?: number | null; motionId?: string | null; viewId?: string | null; strokes?: Stroke[]; parentId?: string | null; guestName?: string };
 
@@ -14,6 +14,8 @@ function cleanStrokes(value: unknown): Stroke[] {
       .map((point: unknown) => Array.isArray(point) ? [Number(point[0]), Number(point[1])] as [number, number] : null)
       .filter((point: [number, number] | null): point is [number, number] => !!point && point.every((n) => Number.isFinite(n) && n >= -0.5 && n <= 1.5))
       .map(([x, y]: [number, number]) => [Math.round(x * 10000) / 10000, Math.round(y * 10000) / 10000] as [number, number]),
+    ...(STROKE_TOOLS.includes(stroke?.tool) && stroke.tool !== 'pen' ? { tool: stroke.tool as StrokeTool } : {}),
+    ...(Number.isFinite(Number(stroke?.opacity)) && Number(stroke.opacity) < 1 ? { opacity: Math.max(0.05, Math.round(Number(stroke.opacity) * 100) / 100) } : {}),
   })).filter((stroke) => stroke.points.length > 0);
 }
 
