@@ -30,6 +30,19 @@ npm.cmd run seed
 - 실행할 때마다 주소가 바뀌니 새 주소를 다시 보내야 합니다(공유 링크도 새 주소 기준으로 바뀝니다).
 - 코드를 새로 받은 뒤에는 `update.bat`을 한 번 실행하세요.
 
+### 내 PC로 고정 주소 외부 공개 (Tailscale Funnel, 무료)
+
+매번 바뀌지 않는 `https://내PC이름.○○○.ts.net` 주소로 공개합니다.
+
+1. https://tailscale.com/download/windows 에서 Tailscale을 설치하고, 작업 표시줄 아이콘에서 **Log in** (Google 계정 등으로 무료 가입).
+2. https://login.tailscale.com/admin/dns 에서 **MagicDNS**와 **HTTPS Certificates**가 켜져 있는지 확인(꺼져 있으면 Enable).
+3. `share-fixed.bat`을 더블클릭. 처음 한 번은 창에 Funnel 허용 링크가 나오니 열어서 승인합니다.
+4. 창에 나온 주소(클립보드에 복사됨)를 팀원에게 보냅니다. 다음부터는 같은 주소입니다.
+
+- PC와 두 개의 검은 창이 켜져 있는 동안만 접속됩니다.
+- Funnel은 무료지만 대역폭 제한이 있어 많은 사람이 동시에 큰 영상을 보면 느릴 수 있습니다.
+- 주소의 앞부분은 Tailscale 관리 화면(Machines)에서 PC 이름을 바꾸면 바뀝니다.
+
 ### 서버 배포
 
 배포용으로는 `npm run build` 후 `npm start`, 또는 `Dockerfile`을 사용합니다. 컨테이너는 `/data`에 데이터를 저장하니 볼륨을 연결하세요. HTTPS 뒤에서 운영하면 `COOKIE_SECURE=1`을 설정합니다. ffprobe가 설치되어 있으면 업로드한 MP4의 프레임 수를 서버에서 다시 셉니다(Dockerfile에 포함). 없으면 브라우저가 잰 길이를 씁니다.
