@@ -69,12 +69,12 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
   const group = useRef(false);
   const main = usePlayer();
   const side = usePlayer();
-  const live = useLive(workId, shareToken, { onState: (state, force) => applyRemote(state, force), onChanged: () => void load() });
+  const live = useLive(workId, shareToken, { onState: (state) => applyRemote(state), onChanged: () => void load() });
   const liveRef = useRef(live);
   liveRef.current = live;
   const autoJoin = useRef(false);
-  /** A follower acting on their own stops mirroring the presenter until they choose to follow again. */
-  const userMove = () => { if (liveRef.current.following) liveRef.current.unfollow(); };
+  /** Touching the controls during a watch-together session hands control to this person, so everyone follows them. */
+  const userMove = () => { if (liveRef.current.following) liveRef.current.take(); };
 
   // ----- data -----
   const load = useCallback(async (name: string | null = guestName) => {
@@ -193,8 +193,8 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
   const hiddenWarned = useRef('');
 
   /** Mirror the presenter's screen. Playback is applied after the matching video has rendered and loaded. */
-  function applyRemote(state: LiveState, force = false) {
-    if (!data || (!force && !liveRef.current.following) || editSegments) return;
+  function applyRemote(state: LiveState) {
+    if (!data || !liveRef.current.following || editSegments) return;
     if (!data.versions.some((v) => v.id === state.versionId)) {
       if (hiddenWarned.current !== state.versionId) { hiddenWarned.current = state.versionId; toast('발표자가 보고 있는 버전은 이 화면에서 볼 수 없습니다.', true); }
       return;
@@ -568,7 +568,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
     ? <div className="rel">
       <button className="btn sm live-on" onClick={() => setMenu(menu === 'live' ? null : 'live')}><span className="live-dot" />같이 보는 중 {liveCount}<I.ChevronDown size={12} /></button>
       {menu === 'live' && <div className="menu live-menu" style={{ right: 0, top: 36 }}>
-        <div className="live-head">{live.isPresenter ? '내 화면(재생 위치·버전·비교·스케치)을 모두가 따라봅니다.' : live.following ? `${live.presenter?.name ?? '발표자'} 님 화면을 따라보고 있어요.` : '따라보기를 멈췄어요. 내 화면은 다른 사람에게 영향을 주지 않아요.'}</div>
+        <div className="live-head">{live.isPresenter ? '내 화면(재생 위치·버전·비교·스케치)을 모두가 따라봅니다.' : `${live.presenter?.name ?? '발표자'} 님 화면을 따라보고 있어요.`} 누구든 재생바나 버튼을 움직이면 그 사람이 발표자가 됩니다.</div>
         {live.members.map((member) => <div key={member.id} className="live-member">
           <span className="avatar" style={{ background: avatarColor(member.name) }}>{member.name.slice(0, 1)}</span>
           <span>{member.name}{member.id === live.clientId && <span className="muted"> (나)</span>}</span>
@@ -576,7 +576,6 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
           {member.presenter ? <span className="pill">발표자</span> : member.guest && <span className="muted" style={{ fontSize: 11 }}>외부</span>}
         </div>)}
         <hr />
-        {!live.isPresenter && !live.following && <button onClick={() => { live.follow(); setMenu(null); }}><I.Users size={14} />다시 따라보기</button>}
         {!live.isPresenter && <button onClick={() => { live.take(); setMenu(null); }}><I.Play size={14} />내가 발표하기</button>}
         <button onClick={copyLiveLink}><I.Link size={14} />참여 링크 복사</button>
         <button onClick={() => { live.leave(); setMenu(null); }} style={{ color: 'var(--danger)' }}><I.X size={14} />같이 보기 나가기</button>
@@ -663,7 +662,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
       <div className="review-body" style={{ flex: 1, minHeight: 0 }}>
         <div className="stage-col">
           <div className={`stage${compareView ? ' split' : ''}`}>
-            <Viewport src={mediaUrl(view.id)} videoRef={main.ref} onLoaded={() => { main.player.seek(Math.max(0, Math.min(main.player.frame, frameCount - 1))); }}
+            <Viewport src={mediaUrl(view.id)} videoRef={main.ref} scrubRef={main.scrubRef} onLoaded={() => { main.player.seek(Math.max(0, Math.min(main.player.frame, frameCount - 1))); }}
               width={view.width} height={view.height} outOfRange={outOfRange}
               label={<><span className="tag">V{version.number}</span>{version.views.length > 1 && <span className="tag">{view.name}</span>}{selectedSegment && <span className="tag">{selectedSegment.name}</span>}</>}
               readout={compareView ? `${frame}f` : null}
@@ -673,11 +672,11 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
               {pathEdit && <div className="stage-hint"><I.Pen size={12} />{pathLayers.find((layer) => layer.id === pathEdit.id)?.name} · 클릭해서 {frame}f 위치 찍기 <span className="kbd">Del</span> 지우기</div>}
               {live.joined && <div className="live-pill">
                 <span className="live-dot" />
-                {live.isPresenter
-                  ? <span><b>발표 중</b> · {live.members.length - 1}명이 내 화면을 보고 있어요</span>
-                  : live.following
-                    ? <span><b>{live.presenter?.name ?? '발표자'}</b> 님 화면을 따라보는 중</span>
-                    : <><span>따라보기를 멈췄어요</span><button className="btn sm" onClick={() => live.follow()}>다시 따라보기</button></>}
+                {!live.online
+                  ? <span style={{ color: 'var(--warn)' }}>연결이 끊겼어요 · 다시 연결하는 중…</span>
+                  : live.isPresenter
+                    ? <span><b>내가 조작 중</b> · {live.members.length > 1 ? `${live.members.length - 1}명이 내 화면을 보고 있어요` : '다른 참여자를 기다리는 중'}</span>
+                    : <span><b>{live.presenter?.name ?? '발표자'}</b> 님 화면을 따라보는 중 · 내가 움직이면 내 화면으로 바뀌어요</span>}
                 {liveInk.length > 0 && !playing && <span className="muted">· {liveInk.map(([, item]) => item.name).filter(Boolean).join(', ')} 그리는 중</span>}
               </div>}
               {drawing && <div className="draw-bar">
@@ -698,7 +697,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
                 </button>
               </div>}
             </Viewport>
-            {compareView && compareVersion && <Viewport src={mediaUrl(compareView.id)} videoRef={side.ref} onLoaded={() => side.player.seek(mapToCompare(main.player.frame))}
+            {compareView && compareVersion && <Viewport src={mediaUrl(compareView.id)} videoRef={side.ref} scrubRef={side.scrubRef} onLoaded={() => side.player.seek(mapToCompare(main.player.frame))}
               width={compareView.width} height={compareView.height} outOfRange={compareOut} readout={`${side.player.frame}f`} paintOverlay={paintSide}
               label={<>
                 <span className="tag compare">V{compareVersion.number}</span>

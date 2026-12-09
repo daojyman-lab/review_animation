@@ -18,6 +18,10 @@ export class FramePlayer {
   frame = 0;
   playing = false;
   listeners = new Set<() => void>();
+  /** Small copies of every frame, so scrubbing shows a frame instantly while the real seek catches up. */
+  readonly cache = new FrameCache();
+  private scrubCanvas: HTMLCanvasElement | null = null;
+  private pendingTime: number | null = null;
   private callback = 0;
   private raf = 0;
 
@@ -29,12 +33,68 @@ export class FramePlayer {
   attach(video: HTMLVideoElement | null) {
     if (this.video === video) return;
     this.stopLoop();
+    if (this.video) {
+      this.video.removeEventListener('ended', this.handleEnded);
+      this.video.removeEventListener('pause', this.handlePause);
+      this.video.removeEventListener('seeked', this.handleSeeked);
+      this.video.removeEventListener('loadeddata', this.handleLoaded);
+    }
     this.video = video;
+    this.pendingTime = null;
+    this.hideScrub();
     if (video) {
       video.playbackRate = this.rate;
       video.addEventListener('ended', this.handleEnded);
       video.addEventListener('pause', this.handlePause);
+      video.addEventListener('seeked', this.handleSeeked);
+      video.addEventListener('loadeddata', this.handleLoaded);
+      if (video.readyState >= 2) this.handleLoaded();
     }
+  }
+
+  /** Canvas laid over the video that shows cached frames while scrubbing. */
+  attachScrubCanvas(canvas: HTMLCanvasElement | null) {
+    this.scrubCanvas = canvas;
+    this.hideScrub();
+  }
+
+  private handleLoaded = () => {
+    const video = this.video;
+    if (video?.currentSrc) this.cache.prefetch(video.currentSrc, this.frameCount, video.videoWidth, video.videoHeight);
+  };
+
+  /** A seek finished: jump straight to the newest requested frame, or reveal the real video. */
+  private handleSeeked = () => {
+    const video = this.video;
+    if (!video) return;
+    if (this.pendingTime !== null) {
+      video.currentTime = this.pendingTime;
+      this.pendingTime = null;
+      return;
+    }
+    if (!this.playing) this.hideScrub();
+  };
+
+  private requestTime(seconds: number) {
+    const video = this.video;
+    if (!video) return;
+    // While the decoder is busy, remember only the latest target instead of queueing every step.
+    if (video.seeking) this.pendingTime = seconds;
+    else { this.pendingTime = null; video.currentTime = seconds; }
+  }
+
+  private showScrub(frame: number) {
+    const canvas = this.scrubCanvas;
+    const image = this.cache.get(frame - this.offset);
+    if (!canvas) return;
+    if (!image) { this.hideScrub(); return; }
+    if (canvas.width !== image.width || canvas.height !== image.height) { canvas.width = image.width; canvas.height = image.height; }
+    canvas.getContext('2d')?.drawImage(image, 0, 0);
+    canvas.style.visibility = 'visible';
+  }
+
+  private hideScrub() {
+    if (this.scrubCanvas) this.scrubCanvas.style.visibility = 'hidden';
   }
 
   private handleEnded = () => {
@@ -69,8 +129,12 @@ export class FramePlayer {
     this.pauseInternal();
     this.frame = target;
     if (this.video && this.covers(target)) {
-      this.video.currentTime = this.timeFor(target);
-    }
+      const time = this.timeFor(target);
+      if (Math.abs(this.video.currentTime - time) > 1e-4 || this.video.seeking) {
+        this.showScrub(target);
+        this.requestTime(time);
+      }
+    } else this.hideScrub();
     this.emit();
   }
 
@@ -81,7 +145,9 @@ export class FramePlayer {
     if (this.frame >= end || this.frame < start) {
       this.frame = start;
       video.currentTime = this.timeFor(start);
-    }
+    } else if (this.pendingTime !== null) video.currentTime = this.pendingTime;
+    this.pendingTime = null;
+    this.hideScrub();
     this.playing = true;
     video.playbackRate = this.rate;
     void video.play().catch(() => { this.playing = false; this.emit(); });
@@ -185,5 +251,69 @@ export function usePlayer() {
     return () => { current.listeners.delete(listener); };
   }, []);
   const ref = useCallback((video: HTMLVideoElement | null) => player.current.attach(video), []);
-  return { player: player.current, ref };
+  const scrubRef = useCallback((canvas: HTMLCanvasElement | null) => player.current.attachScrubCanvas(canvas), []);
+  return { player: player.current, ref, scrubRef };
+}
+
+const CACHE_BUDGET = 192 * 1024 * 1024;
+
+/**
+ * Decodes every frame of a file once in the background (hidden video, sequential seeks)
+ * and keeps small canvases of them, like SyncSketch's frame cache.
+ */
+export class FrameCache {
+  private frames = new Map<number, HTMLCanvasElement>();
+  private src = '';
+  private token = 0;
+  progress = 0;
+
+  get(frame: number) { return this.frames.get(frame); }
+
+  clear() {
+    this.token++;
+    this.frames.clear();
+    this.src = '';
+    this.progress = 0;
+  }
+
+  prefetch(src: string, frameCount: number, videoWidth: number, videoHeight: number) {
+    if (!src || src === this.src || typeof document === 'undefined' || !videoWidth) return;
+    this.clear();
+    this.src = src;
+    const token = this.token;
+    const aspect = videoHeight / videoWidth;
+    const fit = Math.sqrt(CACHE_BUDGET / 4 / Math.max(1, frameCount) / aspect);
+    const width = Math.round(Math.min(videoWidth, 960, Math.max(320, fit)));
+    const height = Math.max(1, Math.round(width * aspect));
+    const video = document.createElement('video');
+    video.muted = true;
+    video.preload = 'auto';
+    video.playsInline = true;
+    video.src = src;
+    const done = () => { video.removeAttribute('src'); video.load(); };
+    const wait = (event: string) => new Promise<boolean>((resolve) => {
+      const ok = () => { cleanup(); resolve(true); };
+      const fail = () => { cleanup(); resolve(false); };
+      const timer = setTimeout(fail, 5000);
+      const cleanup = () => { clearTimeout(timer); video.removeEventListener(event, ok); video.removeEventListener('error', fail); };
+      video.addEventListener(event, ok);
+      video.addEventListener('error', fail);
+    });
+    void (async () => {
+      if (video.readyState < 1 && !(await wait('loadedmetadata'))) return done();
+      for (let frame = 0; frame < frameCount; frame++) {
+        if (token !== this.token) return done();
+        video.currentTime = (frame + 0.5) / FPS;
+        if (!(await wait('seeked'))) return done();
+        if (token !== this.token) return done();
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        canvas.getContext('2d')?.drawImage(video, 0, 0, width, height);
+        this.frames.set(frame, canvas);
+        this.progress = (frame + 1) / frameCount;
+      }
+      done();
+    })();
+  }
 }

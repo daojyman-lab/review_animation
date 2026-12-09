@@ -6,6 +6,8 @@ import type { Stroke } from '@/lib/types';
 type Props = {
   src: string;
   videoRef: (video: HTMLVideoElement | null) => void;
+  /** Canvas over the video where cached frames are shown instantly while scrubbing. */
+  scrubRef?: (canvas: HTMLCanvasElement | null) => void;
   onLoaded: () => void;
   width: number;
   height: number;
@@ -47,7 +49,7 @@ function paint(ctx: CanvasRenderingContext2D, stroke: Stroke, w: number, h: numb
   ctx.stroke();
 }
 
-export function Viewport({ src, videoRef, onLoaded, width, height, label, readout, outOfRange, drawing, shownStrokes = [], pending = [], onStroke, onDraft, color = '#ff4d4f', brush = 4, children, paintOverlay, onPick }: Props) {
+export function Viewport({ src, videoRef, scrubRef, onLoaded, width, height, label, readout, outOfRange, drawing, shownStrokes = [], pending = [], onStroke, onDraft, color = '#ff4d4f', brush = 4, children, paintOverlay, onPick }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [box, setBox] = useState({ w: 0, h: 0 });
@@ -95,6 +97,7 @@ export function Viewport({ src, videoRef, onLoaded, width, height, label, readou
     {readout && <div className="frame-readout">{readout}</div>}
     <div className="frame-box" style={{ width: box.w, height: box.h }}>
       <video key={src} ref={videoRef} src={src} preload="auto" playsInline muted onLoadedMetadata={onLoaded} disablePictureInPicture />
+      {scrubRef && <canvas key={`scrub-${src}`} ref={scrubRef} className="scrub-frame" style={{ visibility: 'hidden' }} />}
       <canvas ref={canvas} className={drawing || onPick ? 'drawing' : ''} style={{ pointerEvents: drawing || onPick ? 'auto' : 'none' }}
         onPointerDown={(event) => {
           if (onPick) { const [x, y] = point(event); onPick(x, y); return; }
