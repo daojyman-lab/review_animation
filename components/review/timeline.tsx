@@ -40,8 +40,10 @@ export function Timeline({ frameCount, frame, onSeek, segments, selectedMotion, 
     if (event.button !== 0) return;
     const target = event.currentTarget;
     target.setPointerCapture(event.pointerId);
-    onSeek(frameFromEvent(event));
-    const move = (e: PointerEvent) => onSeek(frameFromEvent(e));
+    let last = frameFromEvent(event);
+    onSeek(last);
+    // Only seek when the frame under the pointer actually changes.
+    const move = (e: PointerEvent) => { const next = frameFromEvent(e); if (next !== last) { last = next; onSeek(next); } };
     const up = () => { target.removeEventListener('pointermove', move); target.removeEventListener('pointerup', up); };
     target.addEventListener('pointermove', move);
     target.addEventListener('pointerup', up);

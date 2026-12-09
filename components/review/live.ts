@@ -21,7 +21,7 @@ export type LiveState = {
 /** A participant's not-yet-posted sketch, shown to everyone on the same frame. */
 export type LiveInk = { versionId: string; viewId: string; frame: number; strokes: Stroke[] };
 
-type Handlers = { onState: (state: LiveState, force?: boolean) => void; onChanged: () => void };
+type Handlers = { onState: (state: LiveState) => void; onChanged: () => void };
 
 function newId() {
   if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) return crypto.randomUUID();
@@ -48,64 +48,80 @@ export function useLive(workId: string, shareToken: string | null, handlers: Han
   const [members, setMembers] = useState<LiveMember[]>([]);
   const [presenterId, setPresenterId] = useState<string | null>(null);
   const [joined, setJoined] = useState(false);
-  const [following, setFollowing] = useState(true);
   const [ink, setInk] = useState<Record<string, LiveInk & { name: string }>>({});
   const joinedRef = useRef<string | false>(false);
   const handlersRef = useRef(handlers);
   handlersRef.current = handlers;
-  const lastState = useRef<LiveState | null>(null);
+  /** Set when this tab grabbed control; until the server confirms, ignore the old presenter's in-flight updates. */
+  const taking = useRef(0);
 
   const post = useCallback((payload: Record<string, unknown>) => {
     return fetch(withShare(`/api/works/${workId}/live`, shareToken), {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ client: clientId, ...payload }), keepalive: payload.action === 'leave',
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ client: clientId, ...payload }), keepalive: payload.action === 'leave' || payload.action === 'bye',
     }).catch(() => undefined);
   }, [workId, shareToken, clientId]);
 
   useEffect(() => {
-    const source = new EventSource(withShare(`/api/works/${workId}/live?client=${clientId}`, shareToken));
-    const status = (event: MessageEvent) => {
-      const data = JSON.parse(event.data) as { members: LiveMember[]; presenterId: string | null };
-      setMembers(data.members);
-      setPresenterId(data.presenterId);
+    let stopped = false;
+    let controller: AbortController | null = null;
+    let ack = 0;
+    const handle = (event: string, data: Record<string, unknown>) => {
+      if (event === 'hello' || event === 'status') {
+        const status = data as { members: LiveMember[]; presenterId: string | null };
+        setMembers(status.members);
+        setPresenterId(status.presenterId);
+        if (status.presenterId === clientId) taking.current = 0;
+        // The server did not know this tab (first poll, or it restarted / forgot us): join again.
+        if (event === 'hello' && joinedRef.current !== false) void post({ action: 'join', name: joinedRef.current });
+      } else if (event === 'state') {
+        if (taking.current && Date.now() - taking.current < 3000) return;
+        taking.current = 0;
+        handlersRef.current.onState(data.state as LiveState);
+      } else if (event === 'ink') {
+        const item = data as { from: string; name?: string; ink: LiveInk | null };
+        setInk((current) => {
+          const next = { ...current };
+          if (item.ink) next[item.from] = { ...item.ink, name: item.name ?? current[item.from]?.name ?? '' }; else delete next[item.from];
+          return next;
+        });
+      } else if (event === 'changed') handlersRef.current.onChanged();
     };
-    source.addEventListener('hello', (event) => {
-      setOnline(true);
-      status(event as MessageEvent);
-      // After a reconnect the server forgot us: join again.
-      if (joinedRef.current !== false) void post({ action: 'join', name: joinedRef.current });
-    });
-    source.addEventListener('status', status);
-    source.addEventListener('state', (event) => {
-      const data = JSON.parse((event as MessageEvent).data) as { state: LiveState };
-      lastState.current = data.state;
-      handlersRef.current.onState(data.state);
-    });
-    source.addEventListener('ink', (event) => {
-      const data = JSON.parse((event as MessageEvent).data) as { from: string; name?: string; ink: LiveInk | null };
-      setInk((current) => {
-        const next = { ...current };
-        if (data.ink) next[data.from] = { ...data.ink, name: data.name ?? current[data.from]?.name ?? '' }; else delete next[data.from];
-        return next;
-      });
-    });
-    source.addEventListener('changed', () => handlersRef.current.onChanged());
-    source.onerror = () => setOnline(false);
-    const leave = () => { if (joinedRef.current !== false) void post({ action: 'leave' }); };
-    window.addEventListener('pagehide', leave);
-    return () => { window.removeEventListener('pagehide', leave); leave(); source.close(); };
+    (async () => {
+      while (!stopped) {
+        controller = new AbortController();
+        try {
+          const response = await fetch(withShare(`/api/works/${workId}/live?client=${clientId}&ack=${ack}`, shareToken), { cache: 'no-store', signal: controller.signal });
+          if (!response.ok) throw new Error(String(response.status));
+          const { events } = await response.json() as { events: { seq: number; event: string; data: Record<string, unknown> }[] };
+          setOnline(true);
+          for (const item of events) {
+            if (item.event === 'hello') ack = 0;
+            if (item.seq <= ack) continue;
+            ack = item.seq;
+            handle(item.event, item.data);
+          }
+        } catch {
+          if (stopped) return;
+          setOnline(false);
+          await new Promise((resolve) => setTimeout(resolve, 1500));
+        }
+      }
+    })();
+    const bye = () => { void post({ action: 'bye' }); };
+    window.addEventListener('pagehide', bye);
+    return () => { stopped = true; window.removeEventListener('pagehide', bye); controller?.abort(); bye(); };
   }, [workId, shareToken, clientId, post]);
 
-  const sendStateNow = useRef(throttled<LiveState>(120, (state) => void post({ action: 'state', state })));
-  const sendInkNow = useRef(throttled<LiveInk | null>(60, (value) => void post({ action: 'ink', ink: value })));
+  const sendStateNow = useRef(throttled<LiveState>(50, (state) => void post({ action: 'state', state })));
+  const sendInkNow = useRef(throttled<LiveInk | null>(50, (value) => void post({ action: 'ink', ink: value })));
   useEffect(() => {
-    sendStateNow.current = throttled<LiveState>(120, (state) => void post({ action: 'state', state }));
-    sendInkNow.current = throttled<LiveInk | null>(60, (value) => void post({ action: 'ink', ink: value }));
+    sendStateNow.current = throttled<LiveState>(50, (state) => void post({ action: 'state', state }));
+    sendInkNow.current = throttled<LiveInk | null>(50, (value) => void post({ action: 'ink', ink: value }));
   }, [post]);
 
   const join = useCallback((name?: string | null) => {
     joinedRef.current = name ?? '';
     setJoined(true);
-    setFollowing(true);
     void post({ action: 'join', name: name ?? undefined });
   }, [post]);
 
@@ -120,11 +136,14 @@ export function useLive(workId: string, shareToken: string | null, handlers: Han
   return {
     clientId, online, members, presenterId, joined, isPresenter, ink,
     presenter: members.find((member) => member.id === presenterId) ?? null,
-    following: joined && !isPresenter && following,
+    following: joined && !isPresenter,
     join, leave,
-    take: () => { setFollowing(true); void post({ action: 'take' }); },
-    follow: () => { setFollowing(true); if (lastState.current) handlersRef.current.onState(lastState.current, true); },
-    unfollow: () => setFollowing(false),
+    /** Become the presenter: whoever touches the controls drives everyone's screen. */
+    take: () => {
+      if (!joined || isPresenter || (taking.current && Date.now() - taking.current < 1000)) return;
+      taking.current = Date.now();
+      void post({ action: 'take' });
+    },
     sendState: (state: LiveState) => { if (isPresenter) sendStateNow.current(state); },
     sendInk: (value: LiveInk | null) => { if (joined) sendInkNow.current(value); },
     notifyChanged: () => void post({ action: 'changed' }),

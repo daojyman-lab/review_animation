@@ -378,3 +378,4 @@ input[type="checkbox"] { accent-color: var(--accent-2); width: 15px; height: 15p
 .live-pill:not(:has(button)) { padding-right: 12px; }
 .live-pill b { color: var(--text); font-weight: 600; }
 .live-pill .btn { height: 22px; font-size: 12px; padding: 0 8px; }
+.frame-box canvas.scrub-frame { pointer-events: none; }
