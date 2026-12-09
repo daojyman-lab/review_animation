@@ -120,14 +120,21 @@ export async function importSyncSketch(linkId: string, versionId: string, payloa
   const canvas = payload.canvas && payload.canvas.width > 0 && payload.canvas.height > 0 ? payload.canvas
     : payload.item.width && payload.item.height ? { width: payload.item.width, height: payload.item.height } : null;
   const notes = [...payload.notes].sort((a, b) => parseTime(a.created) - parseTime(b.created));
+  const projectId = get<{ project_id: string }>('SELECT project_id FROM sync_links WHERE id = ?', linkId)!.project_id;
+  // Imports made before notes were kept per project used the bare note id.
+  const imported = (noteId: number) => alreadyImported('syncsketch', `${projectId}:${noteId}`)
+    ?? get<{ feedback_id: string | null; text: string | null }>(
+      "SELECT i.feedback_id, i.text FROM sync_imports i JOIN sync_links l ON l.id = i.link_id WHERE i.source = 'syncsketch' AND i.external_id = ? AND l.project_id = ?",
+      String(noteId), projectId);
   let added = 0;
   let skipped = 0;
   // SyncSketch saves a drawing and the comment written for it as two notes on the same frame; join them back.
   const openSketches: { feedbackId: string; frame: number | null; author: string }[] = [];
   for (const note of notes) {
-    const externalId = String(note.id);
+    // Each project keeps its own copy, so the same notes can also go into another project.
+    const externalId = `${projectId}:${note.id}`;
     const text = (note.text ?? '').trim();
-    const previous = alreadyImported('syncsketch', externalId);
+    const previous = imported(note.id);
     if (previous) {
       if (previous.feedback_id && text && previous.text !== text && note.type !== 'sketch') {
         run('UPDATE feedback SET text = ? WHERE id = ?', text.slice(0, 4000), previous.feedback_id);
@@ -137,7 +144,7 @@ export async function importSyncSketch(linkId: string, versionId: string, payloa
     }
     const author = note.author?.trim() || '싱크스케치';
     const frame = clampFrame(typeof note.frame === 'number' ? note.frame : null, version);
-    const parentId = note.parentId ? threadRoot(alreadyImported('syncsketch', String(note.parentId))?.feedback_id ?? null) : null;
+    const parentId = note.parentId ? threadRoot(imported(note.parentId)?.feedback_id ?? null) : null;
 
     if (note.type === 'sketch') {
       const box = note.sketch?.box;
