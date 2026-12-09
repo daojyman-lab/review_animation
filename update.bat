@@ -9,7 +9,6 @@ if errorlevel 1 (
   pause
   exit /b
 )
-echo 서버 창이 켜져 있다면 먼저 닫아 주세요.
 echo.
 rem 이 파일 자체도 업데이트로 바뀔 수 있어서, 마지막 줄 하나로 실행을 끝냅니다.
 node scripts\update.mjs & pause & exit /b

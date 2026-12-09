@@ -1,7 +1,8 @@
 // update.bat 이 실행합니다: GitHub에서 최신 코드를 받아 설치·빌드까지 한 번에.
 // data/ (DB와 업로드 파일)와 node_modules 는 .gitignore 대상이라 건드리지 않습니다.
 import { spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { stopServer } from './stop-server.mjs';
 import { platform } from 'node:os';
 
 const REPO = process.env.FR_REPO || 'https://github.com/daojyman-lab/review_animation.git';
@@ -60,8 +61,11 @@ if (!firstTime) {
 if (!run('git', ['checkout', '-q', '-f', '-B', BRANCH, 'FETCH_HEAD'])) fail('코드 교체에 실패했습니다.');
 run('git', ['branch', '-q', '--set-upstream-to', `origin/${BRANCH}`]);
 
-if (before && before === after && existsSync('.next/BUILD_ID')) {
+const STAMP = '.next/frame-review-commit';
+const built = existsSync(STAMP) ? readFileSync(STAMP, 'utf8').trim() : null;
+if (built === after && existsSync('.next/BUILD_ID')) {
   console.log('\n이미 최신 버전입니다. 그대로 쓰시면 됩니다.');
+  console.log('현재 버전: ' + out('git', ['log', '-1', '--format=%h  %cd  %s', '--date=format:%Y-%m-%d %H:%M']));
   process.exit(0);
 }
 if (before && before !== after) {
@@ -69,10 +73,13 @@ if (before && before !== after) {
   run('git', ['--no-pager', 'log', '--oneline', '--no-decorate', `${before}..${after}`]);
 }
 
+stopServer(3000);
 console.log('\n필요한 파일을 설치합니다...');
 if (!run('npm', ['install', '--no-audit', '--no-fund'])) fail('npm install 에 실패했습니다.');
 console.log('\n배포용으로 빌드합니다. 1~2분 걸려요...');
 if (!run('npm', ['run', 'build'])) {
   fail('빌드에 실패했습니다. 서버 창이 켜져 있다면 닫고 update.bat 을 다시 실행하세요.');
 }
+writeFileSync(STAMP, after + '\n');
 console.log('\n업데이트 완료! share-fixed.bat (또는 share-online.bat) 을 실행하세요.');
+console.log('현재 버전: ' + (out('git', ['log', '-1', '--format=%h  %cd  %s', '--date=format:%Y-%m-%d %H:%M']) || after));
