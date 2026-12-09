@@ -12,11 +12,13 @@ try{const res=performance.getEntriesByType('resource').map(e=>e.name).join(' ');
 if(!rid){w.close();alert('싱크스케치 페이지를 새로고침(F5)한 뒤 다시 눌러 주세요.');return}
 const acc='&access_id='+rid+'&access_type=review&review_id='+rid;
 const j=async u=>{const r=await fetch(u,{credentials:'include'});if(!r.ok)throw Error('HTTP '+r.status);return r.json()};
-const it=((await j('/api/v1/item/?id='+m[1]+'&fields=id,name,width,height,totalFrames&active=true&limit=1'+acc)).objects||[])[0]||{id:+m[1]};
+const it=((await j('/api/v1/item/?id='+m[1]+'&fields=id,name,width,height,totalFrames,fps,url,extension,thumbnail_url,thumb_large&active=true&limit=1'+acc)).objects||[])[0]||{id:+m[1]};
 const notes=(await j('/api/v1/frame/?item__id='+m[1]+(m[2]?'&revision__id='+m[2]:'')+'&active=true&limit=3000'+acc)).objects||[];
 const v=document.querySelector('video');
 const p={type:'frame-review-import',source:'syncsketch',reviewId:rid,url:location.href,
-item:{id:it.id,name:it.name,width:it.width,height:it.height,frames:it.totalFrames},
+reviewName:(document.title.split(' -> ')[0]||'').trim(),
+item:{id:it.id,name:it.name,width:it.width,height:it.height,frames:it.totalFrames,fps:it.fps,
+video:[it.url,v&&v.currentSrc].filter(u=>typeof u==='string'&&/^https:/.test(u)),thumb:it.thumb_large||it.thumbnail_url||null},
 canvas:v&&v.videoWidth?{width:v.videoWidth,height:v.videoHeight}:null,
 notes:notes.map(n=>({id:n.id,type:n.type,frame:n.frame,text:n.text,created:n.created,parentId:n.parent_id||null,
 author:(n.creator&&(n.creator.full_name||n.creator.username))||'',

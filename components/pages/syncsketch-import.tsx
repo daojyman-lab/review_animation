@@ -2,18 +2,20 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { syncSketchBookmarklet } from '@/lib/sync/bookmarklet';
-import { versionFromName } from '@/lib/sync/parse';
 import { api } from '../api';
 import * as I from '../icons';
 import { TopBar } from './top-bar';
 
 type Note = { id: number; type: string; frame: number | null; text: string | null; author: string; sketch: unknown };
-type Payload = { type: 'frame-review-import'; source: 'syncsketch'; url: string; item: { id: number; name?: string; frames?: number }; notes: Note[] };
+type Payload = { type: 'frame-review-import'; source: 'syncsketch'; url: string; reviewName?: string;
+  item: { id: number; name?: string; frames?: number; fps?: number; video?: string[] }; notes: Note[] };
 type Targets = {
   projects: { id: string; name: string; works: { id: string; name: string; versions: { id: string; number: number }[] }[] }[];
   previous: { projectId: string; workId: string; versionId: string | null } | null;
 };
-type Result = { added: number; skipped: number; error: string | null; reviewUrl: string };
+type Result = { added: number; skipped: number; error: string | null; reviewUrl: string; videoImported: boolean; fpsWarning: number | null };
+
+const NEW = '__new__';
 
 const FROM_SYNCSKETCH = /^https:\/\/([a-z0-9-]+\.)*syncsketch\.com$/;
 
@@ -23,6 +25,8 @@ export function SyncSketchImport({ user }: { user: { name: string; email: string
   const [projectId, setProjectId] = useState('');
   const [workId, setWorkId] = useState('');
   const [versionId, setVersionId] = useState('');
+  const [projectName, setProjectName] = useState('');
+  const [workName, setWorkName] = useState('');
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<Result | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -50,18 +54,22 @@ export function SyncSketchImport({ user }: { user: { name: string; email: string
     if (!payload) return;
     void api<Targets>(`/api/import/syncsketch?item=${payload.item.id}`).then((data) => {
       setTargets(data);
+      setProjectName(payload.reviewName || '싱크스케치 리뷰');
+      setWorkName(payload.item.name ?? `항목 ${payload.item.id}`);
+      // Same item as before: go back to where it went. Otherwise default to a new project with its video.
       const prev = data.previous;
-      const project = data.projects.find((p) => p.id === prev?.projectId) ?? data.projects[0];
-      const work = project?.works.find((w) => w.id === prev?.workId) ?? project?.works[0];
-      setProjectId(project?.id ?? '');
-      setWorkId(work?.id ?? '');
-      const named = versionFromName(payload.item.name ?? '');
-      const version = work?.versions.find((v) => v.id === prev?.versionId) ?? work?.versions.find((v) => v.number === named) ?? work?.versions.at(-1);
-      setVersionId(version?.id ?? '');
+      const project = data.projects.find((p) => p.id === prev?.projectId);
+      const work = project?.works.find((w) => w.id === prev?.workId);
+      const version = work?.versions.find((v) => v.id === prev?.versionId);
+      setProjectId(project?.id ?? NEW);
+      setWorkId(work?.id ?? NEW);
+      setVersionId(version?.id ?? NEW);
     }).catch((reason: Error) => setError(reason.message));
   }, [payload]);
 
   const project = targets?.projects.find((p) => p.id === projectId);
+  const ready = (projectId !== NEW || projectName.trim()) && (workId !== NEW || workName.trim()) && (workId === NEW || !!versionId)
+    && (!(workId === NEW || versionId === NEW) || !!payload?.item.video?.length);
   const work = project?.works.find((w) => w.id === workId);
   const counts = useMemo(() => payload ? {
     comments: payload.notes.filter((note) => note.type !== 'sketch' && note.text?.trim()).length,
@@ -69,10 +77,20 @@ export function SyncSketchImport({ user }: { user: { name: string; email: string
   } : null, [payload]);
 
   async function run() {
-    if (!payload || !workId || !versionId) return;
+    if (!payload || !ready) return;
     setBusy(true); setError(null);
+    const target = {
+      ...(projectId === NEW ? { newProjectName: projectName } : { projectId }),
+      ...(workId === NEW ? { newWorkName: workName } : { workId }),
+      versionId: workId === NEW ? NEW : versionId,
+    };
     try {
-      setResult(await api<Result>('/api/import/syncsketch', { method: 'POST', json: { workId, versionId, payload } }));
+      const done = await api<Result>('/api/import/syncsketch', { method: 'POST', json: { ...target, payload } });
+      setResult(done);
+      // Later clicks on this page add to the same place instead of making another project.
+      const refreshed = await api<Targets>(`/api/import/syncsketch?item=${payload.item.id}`);
+      setTargets(refreshed);
+      if (refreshed.previous) { setProjectId(refreshed.previous.projectId); setWorkId(refreshed.previous.workId); setVersionId(refreshed.previous.versionId ?? NEW); }
     } catch (reason) { setError(reason instanceof Error ? reason.message : '가져오지 못했습니다.'); }
     setBusy(false);
   }
@@ -97,31 +115,42 @@ export function SyncSketchImport({ user }: { user: { name: string; email: string
         <div className="row"><span className="sync-badge syncsketch">싱크스케치</span><h2 style={{ margin: 0 }}>{payload.item.name ?? `항목 ${payload.item.id}`}</h2></div>
         <p className="hint" style={{ margin: 0 }}>코멘트 {counts!.comments}개 · 스케치 {counts!.sketches}개</p>
         {!targets && !error && <span className="hint">작업 목록을 불러오는 중…</span>}
-        {targets && targets.projects.length === 0 && <span className="hint">먼저 프로젝트와 작업을 만들어 주세요.</span>}
-        {targets && targets.projects.length > 0 && <div className="import-grid">
+        {targets && <div className="import-grid">
           <label className="field"><span>프로젝트</span>
             <select className="select" value={projectId} onChange={(event) => {
-              const next = targets.projects.find((p) => p.id === event.target.value);
-              setProjectId(event.target.value); setWorkId(next?.works[0]?.id ?? ''); setVersionId(next?.works[0]?.versions.at(-1)?.id ?? '');
-            }}>{targets.projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
+              setProjectId(event.target.value); setWorkId(NEW); setVersionId(NEW);
+            }}>
+              <option value={NEW}>+ 새 프로젝트 만들기</option>
+              {targets.projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </select>
+            {projectId === NEW && <input className="input" value={projectName} onChange={(event) => setProjectName(event.target.value)} placeholder="새 프로젝트 이름" />}</label>
           <label className="field"><span>작업</span>
             <select className="select" value={workId} onChange={(event) => {
-              const next = project?.works.find((w) => w.id === event.target.value);
-              setWorkId(event.target.value); setVersionId(next?.versions.at(-1)?.id ?? '');
-            }}>{project?.works.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}</select></label>
+              setWorkId(event.target.value); setVersionId(NEW);
+            }}>
+              <option value={NEW}>+ 새 작업 만들기</option>
+              {project?.works.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+            </select>
+            {workId === NEW && <input className="input" value={workName} onChange={(event) => setWorkName(event.target.value)} placeholder="새 작업 이름" />}</label>
           <label className="field"><span>버전</span>
-            <select className="select" value={versionId} onChange={(event) => setVersionId(event.target.value)}>
-              {work?.versions.length ? [...work.versions].reverse().map((v) => <option key={v.id} value={v.id}>V{v.number}</option>) : <option value="">영상이 없습니다</option>}
+            <select className="select" value={workId === NEW ? NEW : versionId} disabled={workId === NEW} onChange={(event) => setVersionId(event.target.value)}>
+              <option value={NEW}>{work?.versions.length ? `+ 새 버전 V${(work.versions.at(-1)?.number ?? 0) + 1}` : '+ V1'} (영상 가져오기)</option>
+              {work && [...work.versions].reverse().map((v) => <option key={v.id} value={v.id}>V{v.number} (피드백만)</option>)}
             </select></label>
         </div>}
+        <p className="hint" style={{ margin: 0 }}>{(workId === NEW || versionId === NEW)
+          ? payload.item.video?.length ? '싱크스케치 영상을 내려받아 새 버전으로 넣고, 피드백을 그 버전에 붙입니다. 영상 크기에 따라 시간이 걸릴 수 있어요.'
+            : '이 영상의 파일 주소를 찾지 못했습니다. 싱크스케치에서 영상을 재생한 뒤 버튼을 다시 누르거나, 기존 버전을 골라 피드백만 가져오세요.'
+          : '고른 버전에 피드백만 붙입니다.'}</p>
         <p className="hint" style={{ margin: 0 }}>싱크스케치의 Frame 0010은 여기서 9f입니다 (이 앱은 0부터 셉니다). 같은 그림의 같은 장면에 붙습니다.</p>
         {error && <div className="hint" style={{ color: 'var(--danger)' }}>{error}</div>}
         {result && <div className="import-result">
-          <I.Check size={16} /><span>새 피드백 {result.added}개를 가져왔습니다.{result.skipped ? ` (빈 노트 ${result.skipped}개 건너뜀)` : ''}</span>
+          <I.Check size={16} /><span>{result.videoImported ? '영상과 ' : ''}새 피드백 {result.added}개를 가져왔습니다.{result.skipped ? ` (빈 노트 ${result.skipped}개 건너뜀)` : ''}</span>
           <span className="spacer" /><a className="btn sm" href={result.reviewUrl}>리뷰 화면에서 보기</a>
         </div>}
+        {result?.fpsWarning && <div className="hint" style={{ color: 'var(--warn)' }}>이 영상은 {result.fpsWarning}fps입니다. 이 앱은 30fps 기준이라 프레임 번호가 어긋날 수 있어요.</div>}
         <div className="row"><span className="spacer" />
-          <button className="btn primary" disabled={busy || !versionId} onClick={() => void run()}>{busy ? '가져오는 중…' : result ? '다시 가져오기' : '가져오기'}</button></div>
+          <button className="btn primary" disabled={busy || !ready} onClick={() => void run()}>{busy ? '가져오는 중…' : result ? '새 노트 다시 가져오기' : '가져오기'}</button></div>
       </section>}
 
       {payload && <details className="hint import-card"><summary>북마크 버튼을 다시 설치하려면</summary><div style={{ marginTop: 8 }}>{bookmark}</div></details>}
