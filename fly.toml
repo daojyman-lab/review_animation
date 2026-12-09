@@ -1,0 +1,25 @@
+# Fly.io 배포 설정. 앱 이름은 `fly launch --copy-config --no-deploy` 때 정해집니다.
+app = "review-animation"
+primary_region = "nrt"
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  DATA_DIR = "/data"
+  PORT = "3000"
+
+[[mounts]]
+  source = "frame_data"
+  destination = "/data"
+
+[http_service]
+  internal_port = 3000
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"
