@@ -16,6 +16,8 @@ type Props = {
   shownStrokes?: { strokes: Stroke[]; highlight?: boolean }[];
   pending?: Stroke[];
   onStroke?: (stroke: Stroke) => void;
+  /** The stroke being drawn right now (null when the pen lifts), for live sharing. */
+  onDraft?: (stroke: Stroke | null) => void;
   color?: string;
   brush?: number;
   children?: ReactNode;
@@ -45,7 +47,7 @@ function paint(ctx: CanvasRenderingContext2D, stroke: Stroke, w: number, h: numb
   ctx.stroke();
 }
 
-export function Viewport({ src, videoRef, onLoaded, width, height, label, readout, outOfRange, drawing, shownStrokes = [], pending = [], onStroke, color = '#ff4d4f', brush = 4, children, paintOverlay, onPick }: Props) {
+export function Viewport({ src, videoRef, onLoaded, width, height, label, readout, outOfRange, drawing, shownStrokes = [], pending = [], onStroke, onDraft, color = '#ff4d4f', brush = 4, children, paintOverlay, onPick }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [box, setBox] = useState({ w: 0, h: 0 });
@@ -99,16 +101,19 @@ export function Viewport({ src, videoRef, onLoaded, width, height, label, readou
           if (!drawing) return;
           event.currentTarget.setPointerCapture(event.pointerId);
           live.current = { color, width: brush, points: [point(event)] };
+          onDraft?.(live.current);
           redraw();
         }}
         onPointerMove={(event) => {
           if (!live.current) return;
           live.current.points.push(point(event));
+          onDraft?.({ ...live.current, points: [...live.current.points] });
           redraw();
         }}
         onPointerUp={() => {
           if (live.current) onStroke?.(live.current);
           live.current = null;
+          onDraft?.(null);
         }} />
       {outOfRange && <div className="out-of-range">{outOfRange}</div>}
     </div>
