@@ -1,7 +1,7 @@
 import { requireMember } from '@/lib/access';
 import { get, id as newId, now, run } from '@/lib/db';
 import { fail, handler } from '@/lib/http';
-import { saveBlob } from '@/lib/media';
+import { saveBlob, saveUpload } from '@/lib/media';
 import { canEmbed, youtubeId } from '@/lib/youtube';
 
 export const POST = handler<{ id: string }>(async (request, { id }) => {
@@ -12,12 +12,27 @@ export const POST = handler<{ id: string }>(async (request, { id }) => {
   if (motionId && !get('SELECT 1 FROM segments s JOIN versions v ON v.id = s.version_id WHERE v.work_id = ? AND s.motion_id = ?', id, motionId)) fail(400, '구간을 찾을 수 없습니다.');
   const refId = newId('r_');
   const file = form.get('file');
-  let kind: 'youtube' | 'image' | 'link';
+  let kind: 'youtube' | 'image' | 'video' | 'link';
   let url = '';
   let title = String(form.get('title') ?? '').trim().slice(0, 80);
   let start: number | null = null;
   let end: number | null = null;
-  if (file instanceof File && file.size > 0) {
+  const readRange = () => {
+    const s = Number(form.get('start'));
+    const e = Number(form.get('end'));
+    start = Number.isFinite(s) && s >= 0 ? s : 0;
+    end = Number.isFinite(e) && e > start ? e : null;
+  };
+  if (file instanceof File && file.size > 0 && (/^video\//.test(file.type) || /\.(mp4|m4v|mov|webm)$/i.test(file.name))) {
+    if (file.size > 1_000_000_000) fail(400, '영상은 1GB 이하로 올려 주세요.');
+    const type = /^video\/(mp4|webm|quicktime|x-m4v)$/.test(file.type) ? file.type
+      : /\.webm$/i.test(file.name) ? 'video/webm' : /\.mov$/i.test(file.name) ? 'video/quicktime' : 'video/mp4';
+    await saveUpload(file, `${refId}.vid`);
+    kind = 'video';
+    url = type;
+    title ||= file.name.replace(/\.[^.]+$/, '');
+    readRange();
+  } else if (file instanceof File && file.size > 0) {
     if (!/^image\/(png|jpeg|gif|webp)$/.test(file.type)) fail(400, 'PNG, JPG, GIF, WEBP 이미지만 올릴 수 있습니다.');
     if (file.size > 20_000_000) fail(400, '이미지는 20MB 이하로 올려 주세요.');
     await saveBlob(file, `${refId}.img`);
@@ -31,10 +46,7 @@ export const POST = handler<{ id: string }>(async (request, { id }) => {
     kind = video ? 'youtube' : 'link';
     if (video) {
       url = video;
-      const s = Number(form.get('start'));
-      const e = Number(form.get('end'));
-      start = Number.isFinite(s) && s >= 0 ? s : 0;
-      end = Number.isFinite(e) && e > start ? e : null;
+      readRange();
     }
     title ||= kind === 'youtube' ? '유튜브 레퍼런스' : new URL(url).hostname;
   }

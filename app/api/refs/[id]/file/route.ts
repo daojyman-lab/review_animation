@@ -5,7 +5,7 @@ import { mediaPath, serveFile } from '@/lib/media';
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const ref = get<{ work_id: string; url: string; kind: string }>('SELECT work_id, url, kind FROM refs WHERE id = ?', id);
-  if (!ref || ref.kind !== 'image') return new Response('Not found', { status: 404 });
+  if (!ref || (ref.kind !== 'image' && ref.kind !== 'video')) return new Response('Not found', { status: 404 });
   try { await workAccess(ref.work_id, tokenFrom(request)); } catch { return new Response('Forbidden', { status: 403 }); }
-  return serveFile(request, mediaPath(`${id}.img`), ref.url);
+  return serveFile(request, mediaPath(`${id}.${ref.kind === 'video' ? 'vid' : 'img'}`), ref.url);
 }

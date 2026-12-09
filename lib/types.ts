@@ -89,7 +89,7 @@ export type Feedback = {
 export type Reference = {
   id: string;
   motionId: string | null;
-  kind: 'youtube' | 'image' | 'link';
+  kind: 'youtube' | 'image' | 'video' | 'link';
   title: string;
   url: string;
   start: number | null;
