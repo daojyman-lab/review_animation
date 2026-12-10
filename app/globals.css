@@ -333,6 +333,7 @@ input[type="checkbox"] { accent-color: var(--accent-2); width: 15px; height: 15p
 .frame-tag.ext { background: rgba(94, 200, 229, .14); color: #8ddcf0; }
 .frame-tag.src-discord { background: rgba(88, 101, 242, .18); color: #a5b0ff; font-family: var(--font); }
 .frame-tag.src-syncsketch { background: rgba(240, 160, 75, .16); color: #f5b874; font-family: var(--font); }
+.frame-tag.src-fcsub { background: rgba(249, 226, 175, .16); color: #f9e2af; font-family: var(--font); }
 .check-btn { width: 20px; height: 20px; border-radius: 50%; border: 1.5px solid var(--line-2); background: transparent; display: grid; place-items: center; cursor: pointer; color: transparent; flex: none; padding: 0; }
 .check-btn:hover { border-color: var(--ok); }
 .check-btn.on { background: var(--ok); border-color: var(--ok); color: #06150e; }
@@ -422,6 +423,13 @@ input[type="checkbox"] { accent-color: var(--accent-2); width: 15px; height: 15p
 .sync-badge { display: inline-flex; align-items: center; height: 20px; padding: 0 7px; border-radius: 5px; font-size: 11px; font-weight: 600; flex: none; }
 .sync-badge.discord { background: rgba(88, 101, 242, .18); color: #a5b0ff; }
 .sync-badge.syncsketch { background: rgba(240, 160, 75, .16); color: #f5b874; }
+.sync-badge.fcsub { background: rgba(249, 226, 175, .16); color: #f9e2af; }
+.lecture-list { display: grid; gap: 2px; max-height: 420px; overflow: auto; border: 1px solid var(--line, rgba(255,255,255,.08)); border-radius: 8px; padding: 6px; }
+.lecture-item { display: flex; align-items: baseline; gap: 8px; padding: 5px 6px; border-radius: 6px; font-size: 13px; cursor: pointer; }
+.lecture-item:hover { background: rgba(255, 255, 255, .04); }
+.lecture-item.done { opacity: .5; cursor: default; }
+.lecture-time { color: var(--muted, #8a8f98); font-variant-numeric: tabular-nums; flex: none; }
+.lecture-text { flex: 1; min-width: 0; }
 .sync-link { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
 .sync-link .select { max-width: 220px; }
 .sync-add { display: grid; gap: 8px; padding-top: 8px; border-top: 1px dashed var(--line); }
