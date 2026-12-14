@@ -257,12 +257,27 @@ input[type="checkbox"] { accent-color: var(--accent-2); width: 15px; height: 15p
 .stage.split .viewport { min-height: 0; }
 .pane-version { font-weight: 700; color: var(--warn); }
 
-.view-strip { position: absolute; bottom: 12px; right: 12px; display: flex; gap: 8px; z-index: 4; }
-.view-thumb { width: 112px; border-radius: 8px; overflow: hidden; border: 1px solid var(--line-2); background: #000; cursor: pointer; padding: 0; text-align: left; box-shadow: var(--shadow); opacity: .82; transition: opacity .12s, border-color .12s; }
-.view-thumb:hover { opacity: 1; }
-.view-thumb.active { border-color: var(--accent); opacity: 1; }
-.view-thumb img, .view-thumb .ph { width: 100%; aspect-ratio: 16/9; object-fit: cover; display: block; background: #111; }
-.view-thumb span { display: block; padding: 3px 7px; font-size: 11px; font-weight: 600; background: rgba(15, 16, 20, .95); }
+/* Camera chooser next to the version label */
+.viewport-label:has(.camera-trigger) { max-width: calc(100% - 20px); }
+.viewport-label:has(.camera-trigger):has(+ .viewport-corner) { max-width: calc(100% - 116px); }
+.viewport-label:has(.camera-trigger) .pane-version { flex: 0 0 66px; min-width: 0; }
+.viewport-label .camera-trigger ~ .tag { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.viewport-label .camera-trigger ~ .btn { flex: none; }
+.camera-trigger { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; max-width: 170px; min-width: 0; }
+.viewport-label .camera-trigger { min-width: 58px; }
+.camera-trigger span, .camera-name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.camera-trigger svg { flex: none; color: var(--text-2); }
+.review-top .camera-trigger { height: 32px; padding: 0 10px; font-size: 13px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; }
+.tag.camera-trigger:hover, .camera-trigger:has(+ :popover-open) { background: var(--panel-3); border-color: var(--accent); }
+.camera-trigger:has(+ :popover-open) svg { transform: rotate(180deg); color: var(--accent); }
+.menu.camera-menu { --camera-width: min(268px, 100vw - 16px); position: fixed; inset: auto; margin: 0; width: var(--camera-width); min-width: 0; overflow-y: auto; overscroll-behavior: contain; }
+.camera-menu button[role="menuitemradio"] { height: 46px; padding: 0 8px; gap: 10px; }
+.camera-menu button[aria-checked="true"] { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.camera-menu button:focus-visible { outline-offset: -2px; }
+.camera-menu img, .camera-placeholder { width: 56px; height: 32px; object-fit: cover; flex: none; border-radius: 4px; background: var(--bg); }
+.camera-placeholder { display: grid; place-items: center; color: var(--muted); }
+.camera-name { flex: 1; }
+.camera-menu .muted { font: 11px var(--mono); }
 
 /* Transport */
 .transport { display: flex; align-items: center; gap: 4px; padding: 8px 12px; border-top: 1px solid var(--line); background: var(--bg-2); }

@@ -9,6 +9,7 @@ import * as I from '../icons';
 import { usePlayer } from './frame-player';
 import { Timeline, type Marker } from './timeline';
 import { Viewport } from './viewport';
+import { CameraPicker } from './camera-picker';
 import { FeedbackPanel } from './feedback-panel';
 import { SegmentsPanel } from './segments-panel';
 import { moveId, RefCard, RefPane, ReferencesPanel, useDragReorder, type RefPatch } from './references';
@@ -772,12 +773,18 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
     for (const layer of comparePathLayers) if (!hiddenPaths.has(layer.name)) paintTrajectory(ctx, w, h, layer, { frame: side.player.frame, range: pathRange });
   };
   const mediaUrl = (id: string) => withShare(`/api/media/${id}`, shareToken);
-  const thumbUrl = (id: string) => withShare(`/api/media/${id}/thumb`, shareToken);
 
   if (loadError) return <div className="empty" style={{ height: '100vh' }}><h3>작업을 열 수 없습니다</h3><span>{loadError}</span>{back && <Link className="btn" href={back.href}>{back.label}</Link>}</div>;
   if (!data) return <div className="empty" style={{ height: '100vh' }}><span>불러오는 중…</span></div>;
 
   const perms = data.permissions;
+  const mainCamera = version && view && version.views.length > 1 && <CameraPicker main
+    views={version.views} view={view} token={shareToken}
+    onSelect={(id) => { userMove(); setViewId(id); }}
+    onCompare={split ? undefined : () => {
+      userMove();
+      setCompare({ versionId: version.id, viewId: version.views.find((item) => item.id !== view.id)?.id ?? null });
+    }} />;
   /** Top-left controls of a split pane that shows a reference. */
   const refPaneLabel = (sel: PaneSel, item: Reference, change: (sel: PaneSel) => void, close: () => void, closeTitle: string) => <>
     <PaneSourceSelect versions={data.versions} references={references} value={sel} onChange={(next) => { userMove(); change(next); }} />
@@ -839,6 +846,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
         {data.versions.length > 1 && <div className="menu-hint">Shift+클릭으로 비교</div>}
       </div>}
     </div>}
+    {!hud && mainCamera}
     {perms.canUpload && <button className="btn sm" onClick={() => setDialog('version')}><I.Upload size={13} />새 버전</button>}
     <span className="spacer" />
     {liveButton}
@@ -909,7 +917,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
           <div className={`stage${split ? ' split' : ''}`} style={{ gridTemplateAreas: activeLayout.areas, gridTemplateColumns: activeLayout.cols, gridTemplateRows: activeLayout.rows }}>
             <Viewport style={{ gridArea: 'a' }} src={mediaUrl(view.id)} videoRef={main.ref} scrubRef={main.scrubRef} onLoaded={() => { main.player.seek(Math.max(0, Math.min(main.player.frame, frameCount - 1))); }}
               width={view.width} height={view.height} outOfRange={outOfRange}
-              label={hud ? <><span className="tag">V{version.number}</span>{version.views.length > 1 && <span className="tag">{view.name}</span>}{selectedSegment && <span className="tag">{selectedSegment.name}</span>}</> : null}
+              label={hud ? <><span className="tag">V{version.number}</span>{mainCamera}{selectedSegment && <span className="tag">{selectedSegment.name}</span>}</> : null}
               readout={hud && split ? `${frame}f` : null} date={hud ? <WorkDate version={version} canEdit={perms.canUpload} onSave={saveWorkDate} /> : null}
               drawing={drawing} shownStrokes={shownStrokes} shownImages={shownImages} pending={pending} color={color} brush={brush} opacity={opacity} tool={tool}
               onStroke={(stroke) => { setPending((list) => [...list, stroke]); setRedo([]); }} paintOverlay={paintMain} onPick={pathEdit ? pickPoint : undefined}
@@ -925,24 +933,13 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
                 {liveInk.length > 0 && !playing && <span className="muted">· {liveInk.map(([, item]) => item.name).filter(Boolean).join(', ')} 그리는 중</span>}
               </div>}
               {drawing && <div className="stage-hint"><I.Pen size={12} />{frame}f에 스케치 중 · 코멘트와 함께 등록하세요 <span className="kbd">Esc</span></div>}
-              {!split && version.views.length > 1 && <div className="view-strip">
-                {version.views.map((item, index) => <button key={item.id} className={`view-thumb${item.id === view.id ? ' active' : ''}`} onClick={() => { userMove(); main.player.frame = frame; setViewId(item.id); }} title={`${item.name} (${index + 1})`}>
-                  {item.hasThumb ? <img src={thumbUrl(item.id)} alt="" /> : <div className="ph" />}<span>{item.name}{item.offset ? ` · +${item.offset}f` : ''}</span>
-                </button>)}
-                <button className="view-thumb" style={{ display: 'grid', placeItems: 'center', minHeight: 60, color: 'var(--text-2)' }}
-                  onClick={() => { userMove(); setCompare({ versionId: version.id, viewId: version.views.find((item) => item.id !== view.id)?.id ?? null }); }}>
-                  <span style={{ background: 'transparent', textAlign: 'center' }}><I.Columns size={14} /><br />시점 나란히</span>
-                </button>
-              </div>}
             </Viewport>
             {compareView && compareVersion && <Viewport style={{ gridArea: 'b' }} src={mediaUrl(compareView.id)} videoRef={side.ref} scrubRef={side.scrubRef} onLoaded={() => side.player.seek(mapToCompare(main.player.frame))}
               width={compareView.width} height={compareView.height} outOfRange={compareOut} readout={hud ? `${side.player.frame}f` : null} date={hud ? <WorkDate version={compareVersion} canEdit={perms.canUpload} onSave={saveWorkDate} /> : null} paintOverlay={paintSide}
               label={<>
                 <PaneSourceSelect versions={data.versions} references={references} value={compare!} onChange={(sel) => { userMove(); setCompare(sel); }} />
-                {compareVersion.views.length > 1
-                  ? <select className="select sm" style={{ width: 'auto', height: 24 }} value={compareView.id} onChange={(event) => { userMove(); setCompare({ versionId: compareVersion.id, viewId: event.target.value }); }}>
-                    {compareVersion.views.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
-                  : <span className="tag">{compareView.name}</span>}
+                <CameraPicker views={compareVersion.views} view={compareView} token={shareToken}
+                  onSelect={(id) => { userMove(); setCompare({ versionId: compareVersion.id, viewId: id }); }} />
                 {compareSegment ? <span className="tag">{compareSegment.name} · {compareSegment.start}–{compareSegment.end}f</span> : selectedSegment && <span className="tag" style={{ color: 'var(--warn)' }}>대응 구간 없음</span>}
                 <button className="btn sm" style={{ height: 24 }} onClick={() => { userMove(); setCompare(null); }} title="비교 닫기"><I.X size={12} /></button>
               </>} />}
@@ -952,10 +949,8 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
               outOfRange={!pane.handle.player.covers(pane.handle.player.frame) ? `${pane.view.name} 시점은 ${pane.handle.player.first}–${pane.handle.player.last}f 범위만 있습니다` : null}
               label={<>
                 <PaneSourceSelect versions={data.versions} references={references} value={pane.sel!} onChange={(next) => { userMove(); setExtra((list) => list.map((sel, i) => i === pane.index ? next : sel)); }} />
-                {pane.version.views.length > 1
-                  ? <select className="select sm" style={{ width: 'auto', height: 24 }} value={pane.view.id} onChange={(event) => { userMove(); setExtra((list) => list.map((sel, i) => i === pane.index ? { versionId: pane.version.id, viewId: event.target.value } : sel)); }}>
-                    {pane.version.views.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
-                  : <span className="tag">{pane.view.name}</span>}
+                <CameraPicker views={pane.version.views} view={pane.view} token={shareToken}
+                  onSelect={(id) => { userMove(); setExtra((list) => list.map((sel, i) => i === pane.index ? { versionId: pane.version.id, viewId: id } : sel)); }} />
                 {pane.segment ? <span className="tag">{pane.segment.name}</span> : selectedSegment && <span className="tag" style={{ color: 'var(--warn)' }}>대응 구간 없음</span>}
                 <button className="btn sm" style={{ height: 24 }} onClick={() => closeExtraPane(pane.index)} title="이 화면 닫기"><I.X size={12} /></button>
               </>} />)}
