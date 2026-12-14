@@ -8,6 +8,9 @@ import { Check, Pen, Reply, Trash, X } from '../icons';
 import { carriedTodos, orphanTodos, repliesOf, segmentAt, topLevel } from './logic';
 
 type Filter = 'all' | 'open' | 'done';
+type Scope = 'frame' | 'motion' | 'version';
+
+const isGeneral = (item: Feedback) => item.frame === null && !item.motionId;
 
 type Props = {
   data: WorkPayload;
@@ -20,7 +23,7 @@ type Props = {
   onClearStrokes: () => void;
   onToggleDraw: () => void;
   drawing: boolean;
-  onSubmit: (input: { text: string; scope: 'frame' | 'motion'; parentId?: string }) => Promise<boolean>;
+  onSubmit: (input: { text: string; scope: Scope; parentId?: string }) => Promise<boolean>;
   onToggleDone: (item: Feedback) => void;
   onDelete: (item: Feedback) => void;
   onReassign: (item: Feedback, motionId: string) => void;
@@ -33,7 +36,7 @@ export function FeedbackPanel({ data, version, frame, selectedMotion, activeId, 
   const [filter, setFilter] = useState<Filter>('all');
   const [onlyMotion, setOnlyMotion] = useState(false);
   const [text, setText] = useState('');
-  const [scope, setScope] = useState<'frame' | 'motion'>('frame');
+  const [scope, setScope] = useState<Scope>('frame');
   const [busy, setBusy] = useState(false);
   const versionName = (id: string) => `V${data.versions.find((item) => item.id === id)?.number ?? '?'}`;
   const motionName = (motionId: string | null, source?: Version) => {
@@ -45,7 +48,7 @@ export function FeedbackPanel({ data, version, frame, selectedMotion, activeId, 
     return null;
   };
   const segmentHere = segmentAt(version.segments, frame);
-  const effectiveScope = scope === 'motion' && segmentHere ? 'motion' : 'frame';
+  const effectiveScope: Scope = scope === 'version' ? 'version' : scope === 'motion' && segmentHere ? 'motion' : 'frame';
 
   const own = useMemo(() => {
     const items = topLevel(data.feedback).filter((item) => item.versionId === version.id);
@@ -57,13 +60,15 @@ export function FeedbackPanel({ data, version, frame, selectedMotion, activeId, 
 
   const pass = (item: Feedback) => (filter === 'all' || (filter === 'open' ? !item.done : item.done))
     && (!onlyMotion || !selectedMotion || item.motionId === selectedMotion || (item.frame !== null && segmentAt(version.segments, item.frame)?.motionId === selectedMotion));
-  const visibleOwn = own.filter(pass);
+  const general = own.filter(isGeneral);
+  const visibleGeneral = general.filter((item) => filter === 'all' || (filter === 'open' ? !item.done : item.done));
+  const visibleOwn = own.filter((item) => !isGeneral(item)).filter(pass);
   const visibleCarried = carried.filter(pass);
   const openCount = own.filter((item) => !item.done).length + carried.filter((item) => !item.done).length;
 
   async function submit() {
     if (busy) return;
-    if (!text.trim() && pendingStrokes === 0) return;
+    if (!text.trim() && (effectiveScope === 'version' || pendingStrokes === 0)) return;
     setBusy(true);
     const ok = await onSubmit({ text, scope: effectiveScope });
     setBusy(false);
@@ -78,6 +83,11 @@ export function FeedbackPanel({ data, version, frame, selectedMotion, activeId, 
       {selectedMotion && <button className="chip" aria-pressed={onlyMotion} onClick={() => setOnlyMotion(!onlyMotion)}>선택 구간만</button>}
     </div>
     <div className="side-scroll">
+      {visibleGeneral.length > 0 && <div className="side-section general-section">
+        <h4>{versionName(version.id)} 전체 피드백 <span className="n">{visibleGeneral.length}</span></h4>
+        {visibleGeneral.map((item) => <Item key={item.id} item={item} data={data} active={activeId === item.id} onOpen={onOpen}
+          onToggleDone={onToggleDone} onDelete={onDelete} onReply={(parentId, value) => onSubmit({ text: value, scope: 'frame', parentId })} />)}
+      </div>}
       {visibleCarried.length > 0 && <div className="side-section">
         <h4>이전 버전에서 이어진 할 일 <span className="n">{visibleCarried.length}</span></h4>
         {visibleCarried.map((item) => <Item key={item.id} item={item} data={data} active={activeId === item.id} onOpen={onOpen} carried
@@ -86,10 +96,10 @@ export function FeedbackPanel({ data, version, frame, selectedMotion, activeId, 
           onToggleDone={onToggleDone} onDelete={onDelete} onReply={(parentId, value) => onSubmit({ text: value, scope: 'frame', parentId })} />)}
       </div>}
       <div className="side-section">
-        <h4>{versionName(version.id)} 피드백 <span className="n">{visibleOwn.length}</span></h4>
+        <h4>{versionName(version.id)} {general.length ? '프레임 · 구간 피드백' : '피드백'} <span className="n">{visibleOwn.length}</span></h4>
         {visibleOwn.length === 0 && <div className="empty" style={{ padding: '28px 8px' }}>
-          <h3>{own.length ? '조건에 맞는 피드백이 없습니다' : '아직 피드백이 없습니다'}</h3>
-          {!own.length && data.permissions.canComment && <span>프레임을 고르고 아래에 코멘트를 남기거나 <span className="kbd">D</span> 로 스케치하세요.</span>}
+          <h3>{own.length > general.length ? '조건에 맞는 피드백이 없습니다' : '아직 프레임 피드백이 없습니다'}</h3>
+          {own.length === general.length && data.permissions.canComment && <span>프레임을 고르고 아래에 코멘트를 남기거나 <span className="kbd">D</span> 로 스케치하세요.</span>}
         </div>}
         {visibleOwn.map((item) => <Item key={item.id} item={item} data={data} active={activeId === item.id} onOpen={onOpen}
           motionLabel={item.frame === null ? motionName(item.motionId) : null}
@@ -111,18 +121,20 @@ export function FeedbackPanel({ data, version, frame, selectedMotion, activeId, 
     </div>
     {data.permissions.canComment && <div className="composer">
       <div className="composer-meta">
+        <button className="target-chip" aria-pressed={effectiveScope === 'version'} onClick={() => setScope('version')}
+          title="프레임 지정 없이 이 버전 전체에 대한 코멘트">{versionName(version.id)} 전체</button>
         <button className="target-chip" aria-pressed={effectiveScope === 'frame'} onClick={() => setScope('frame')}>{frame}f 프레임</button>
         <button className="target-chip" aria-pressed={effectiveScope === 'motion'} disabled={!segmentHere} onClick={() => setScope('motion')}
           title={segmentHere ? '동작 전체에 대한 코멘트' : '이 프레임은 구간 밖입니다'}>{segmentHere ? `구간 · ${segmentHere.name}` : '구간 없음'}</button>
         <span className="spacer" />
-        <button className={`btn sm${drawing ? ' active' : ''}`} onClick={onToggleDraw} title="스케치 (D)"><Pen size={13} />{pendingStrokes ? `${pendingStrokes}획` : '스케치'}</button>
-        {pendingStrokes > 0 && <button className="btn ghost icon sm" onClick={onClearStrokes} title="스케치 지우기"><X size={13} /></button>}
+        {effectiveScope !== 'version' && <button className={`btn sm${drawing ? ' active' : ''}`} onClick={onToggleDraw} title="스케치 (D)"><Pen size={13} />{pendingStrokes ? `${pendingStrokes}획` : '스케치'}</button>}
+        {effectiveScope !== 'version' && pendingStrokes > 0 && <button className="btn ghost icon sm" onClick={onClearStrokes} title="스케치 지우기"><X size={13} /></button>}
       </div>
-      <textarea ref={composerRef} className="textarea" placeholder={effectiveScope === 'frame' ? `${frame}f에 코멘트 남기기…` : `${segmentHere?.name} 구간 전체에 대한 코멘트…`}
+      <textarea ref={composerRef} className="textarea" placeholder={effectiveScope === 'version' ? `프레임 지정 없이 ${versionName(version.id)} 전체에 대한 코멘트…` : effectiveScope === 'frame' ? `${frame}f에 코멘트 남기기…` : `${segmentHere?.name} 구간 전체에 대한 코멘트…`}
         value={text} onChange={(event) => setText(event.target.value)}
         onKeyDown={(event) => { if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void submit(); } if (event.key === 'Escape') event.currentTarget.blur(); }} />
       <div className="row"><span className="hint">Ctrl+Enter로 등록</span><span className="spacer" />
-        <button className="btn primary sm" disabled={busy || (!text.trim() && pendingStrokes === 0)} onClick={() => void submit()}>등록</button></div>
+        <button className="btn primary sm" disabled={busy || (!text.trim() && (effectiveScope === 'version' || pendingStrokes === 0))} onClick={() => void submit()}>등록</button></div>
     </div>}
   </>;
 }
@@ -155,7 +167,7 @@ function Item({ item, data, active, onOpen, carried, originLabel, motionLabel, o
       {(item.strokes.length > 0 || item.image) && <span className="frame-tag seg-tag"><Pen size={11} />&nbsp;스케치</span>}
       {item.external && <span className="frame-tag ext">외부</span>}
       {item.source && <span className={`frame-tag src-${item.source}`}>{item.source === 'discord' ? '디스코드' : '싱크스케치'}</span>}
-      {!carried && item.frame === null && !item.motionId && <span className="frame-tag seg-tag">작업 전체</span>}
+      {item.frame === null && !item.motionId && <span className="frame-tag general-tag">전체</span>}
       {item.done && <span className="frame-tag seg-tag" style={{ color: 'var(--ok)' }}>완료</span>}
     </div>
     {item.text && <div className="fb-text">{item.text}</div>}
