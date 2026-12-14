@@ -101,3 +101,40 @@ export function addSegmentAt(segments: Segment[], frame: number, frameCount: num
 export function rangeLabel(segment: { start: number; end: number }) {
   return `${segment.start}–${segment.end}f`;
 }
+
+export type CopyMode = 'replace' | 'merge';
+
+/**
+ * Bring another version's segments into this one, keeping each motion's id so feedback,
+ * references and comparisons line up across versions. Ranges are clipped to this version's length
+ * and version-specific memos are left out.
+ * - replace: the source segments become this version's segments.
+ * - merge: current segments stay; source motions not already here fill the free frames they cover.
+ */
+export function copySegments(current: Segment[], source: Segment[], mode: CopyMode, frameCount: number): Segment[] {
+  const last = frameCount - 1;
+  const clip = (segment: Segment): Segment | null => segment.start > last ? null
+    : { ...segment, id: `copy-${segment.motionId}`, mergedFrom: [...segment.mergedFrom], end: Math.min(segment.end, last), memo: '' };
+  const copied = [...source].sort((a, b) => a.start - b.start).map(clip).filter((segment): segment is Segment => !!segment);
+  if (mode === 'replace') return copied;
+  const known = new Set(current.flatMap(motionKeys));
+  const result = [...current];
+  for (const segment of copied) {
+    if (motionKeys(segment).some((key) => known.has(key))) continue;
+    // Take the longest run of frames inside the source range that no segment covers yet.
+    let best: { start: number; end: number } | null = null;
+    let runStart = -1;
+    for (let f = segment.start; f <= segment.end + 1; f++) {
+      const free = f <= segment.end && !segmentAt(result, f);
+      if (free && runStart < 0) runStart = f;
+      if (!free && runStart >= 0) {
+        if (!best || f - 1 - runStart > best.end - best.start) best = { start: runStart, end: f - 1 };
+        runStart = -1;
+      }
+    }
+    if (!best) continue;
+    result.push({ ...segment, ...best });
+    for (const key of motionKeys(segment)) known.add(key);
+  }
+  return result.sort((a, b) => a.start - b.start);
+}

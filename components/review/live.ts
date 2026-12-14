@@ -7,14 +7,17 @@ import type { LayoutId } from './draw-toolbar';
 
 export type LiveMember = { id: string; name: string; presenter: boolean; guest: boolean };
 
+/** One split-screen pane: a version/camera view, or a reference (`refId`), optionally synced to the main playhead. */
+export type LivePane = { versionId: string; viewId: string | null; refId?: string | null; refSync?: boolean };
+
 /** What the presenter broadcasts: followers mirror it. */
 export type LiveState = {
   versionId: string;
   viewId: string;
-  compare: { versionId: string; viewId: string | null } | null;
+  compare: LivePane | null;
   /** Split-screen layout and the extra panes (C, D) beyond the compare pane. Older clients omit these. */
   layout?: LayoutId;
-  extra?: { versionId: string; viewId: string | null }[];
+  extra?: LivePane[];
   motion: string | null;
   frame: number;
   playing: boolean;
