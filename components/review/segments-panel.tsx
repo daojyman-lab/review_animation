@@ -2,7 +2,7 @@
 
 import { SEGMENT_COLORS, type Segment, type Version } from '@/lib/types';
 import { Plus, Scissors, Trash } from '../icons';
-import { mergeWithNext, rangeLabel, segmentForMotion } from './logic';
+import { mergeWithNext, rangeLabel, SEGMENT_NAME_PRESETS, segmentForMotion, uniqueSegmentName } from './logic';
 
 type Props = {
   version: Version;
@@ -38,7 +38,8 @@ export function SegmentsPanel({ version, previous, segments, editing, canEdit, s
           <button className="btn sm" onClick={onSplit} title="재생 위치에서 나누기 (S)"><Scissors size={13} />재생 위치에서 나누기 <span className="kbd">S</span></button>
           <button className="btn sm" onClick={onAdd} title="빈 프레임에 구간 추가"><Plus size={13} />빈 곳에 추가</button>
         </div>}
-        {editing && <p className="hint" style={{ margin: '0 0 12px' }}>타임라인에서 구간 경계를 끌어 프레임을 맞추세요. 이전 버전에서 이어온 구간은 이름이나 프레임이 바뀌어도 같은 동작으로 이어집니다.
+        {editing && <datalist id="segment-name-presets">{SEGMENT_NAME_PRESETS.flatMap((group) => group.names).map((name) => <option key={name} value={name} />)}</datalist>}
+        {editing && <p className="hint" style={{ margin: '0 0 12px' }}>구간을 누르면 예시 이름(준비, 액션, 팔로스루…)을 바로 고를 수 있습니다. 타임라인에서 구간 경계를 끌어 프레임을 맞추세요. 이전 버전에서 이어온 구간은 이름이나 프레임이 바뀌어도 같은 동작으로 이어집니다.
           {covered < frameCount && <> 구간에 포함되지 않은 프레임이 {frameCount - covered}개 있습니다.</>}</p>}
         {segments.map((segment, index) => {
           const before = segmentForMotion(previous, segment.motionId);
@@ -52,11 +53,18 @@ export function SegmentsPanel({ version, previous, segments, editing, canEdit, s
                   onClick={(event) => { event.stopPropagation(); update(index, { color: (segment.color + 1) % SEGMENT_COLORS.length }); }} />
                 : <span className="seg-swatch" style={{ background: color }} />}
               {editing
-                ? <input className="input sm" value={segment.name} onClick={(event) => event.stopPropagation()} onChange={(event) => update(index, { name: event.target.value })} />
+                ? <input className="input sm" list="segment-name-presets" value={segment.name} onClick={(event) => event.stopPropagation()} onChange={(event) => update(index, { name: event.target.value })} />
                 : <b style={{ fontSize: 13.5 }}>{segment.name}</b>}
               <span className="spacer" />
               <span className="mono muted" style={{ fontSize: 12 }}>{rangeLabel(segment)}</span>
             </div>
+            {editing && selectedMotion === segment.motionId && <div className="seg-presets" onClick={(event) => event.stopPropagation()}>
+              {SEGMENT_NAME_PRESETS.map((group) => <div key={group.group} className="seg-preset-row">
+                <span className="muted">{group.group}</span>
+                {group.names.map((name) => <button key={name} type="button" className="chip" title={`이름을 "${name}"(으)로`}
+                  onClick={() => update(index, { name: uniqueSegmentName(segments, name, 1, segment) })}>{name}</button>)}
+              </div>)}
+            </div>}
             {previous && (before ? (moved || renamed) && <div className="seg-diff">
               V{previous.number}: {renamed && <><b>{before.name}</b> · </>}{rangeLabel(before)}{moved && <> → <b>{rangeLabel(segment)}</b></>}
             </div> : <div className="seg-diff"><b>새 구간</b></div>)}
