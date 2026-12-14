@@ -34,10 +34,13 @@ type Props = {
   onFollowChange: (value: boolean) => void;
   followIds: string[];
   playing: boolean;
+  /** Show earlier versions' feedback that carries over onto this version. */
+  showEarlier: boolean;
+  onShowEarlierChange: (value: boolean) => void;
 };
 
 export function FeedbackPanel({ data, version, frame, selectedMotion, activeId, onOpen, pendingStrokes, onClearStrokes, onToggleDraw, drawing, onSubmit,
-  onToggleDone, onDelete, onReassign, composerRef, canReassign, follow, onFollowChange, followIds, playing }: Props) {
+  onToggleDone, onDelete, onReassign, composerRef, canReassign, follow, onFollowChange, followIds, playing, showEarlier, onShowEarlierChange }: Props) {
   const [filter, setFilter] = useState<Filter>('all');
   const [onlyMotion, setOnlyMotion] = useState(false);
   const [text, setText] = useState('');
@@ -60,8 +63,11 @@ export function FeedbackPanel({ data, version, frame, selectedMotion, activeId, 
     const anchor = (item: Feedback) => item.frame ?? version.segments.find((segment) => segment.motionId === item.motionId)?.start ?? 0;
     return items.sort((a, b) => anchor(a) - anchor(b) || a.createdAt - b.createdAt);
   }, [data.feedback, version]);
-  const carried = useMemo(() => carriedTodos(data.feedback, data.versions, version), [data.feedback, data.versions, version]);
-  const orphans = useMemo(() => canReassign ? orphanTodos(data.feedback, data.versions, version) : [], [data, version, canReassign]);
+  const allCarried = useMemo(() => carriedTodos(data.feedback, data.versions, version), [data.feedback, data.versions, version]);
+  const allOrphans = useMemo(() => canReassign ? orphanTodos(data.feedback, data.versions, version) : [], [data, version, canReassign]);
+  const carried = showEarlier ? allCarried : [];
+  const orphans = showEarlier ? allOrphans : [];
+  const earlierCount = allCarried.length + allOrphans.length;
 
   const pass = (item: Feedback) => (filter === 'all' || (filter === 'open' ? !item.done : item.done))
     && (!onlyMotion || !selectedMotion || item.motionId === selectedMotion || (item.frame !== null && segmentAt(version.segments, item.frame)?.motionId === selectedMotion));
@@ -103,6 +109,9 @@ export function FeedbackPanel({ data, version, frame, selectedMotion, activeId, 
         {value === 'all' ? '전체' : value === 'open' ? `미해결 ${openCount}` : '완료'}</button>)}
       <span className="spacer" />
       {selectedMotion && <button className="chip" aria-pressed={onlyMotion} onClick={() => setOnlyMotion(!onlyMotion)}>선택 구간만</button>}
+      {(earlierCount > 0 || !showEarlier) && <button className="chip" aria-pressed={showEarlier} onClick={() => onShowEarlierChange(!showEarlier)}
+        title={showEarlier ? '이전 버전에서 이어진 피드백을 숨기고 이 버전 피드백만 봅니다' : '이전 버전에서 이어진 피드백을 다시 보여줍니다'}>
+        이전 버전 피드백{earlierCount > 0 && ` ${earlierCount}`}</button>}
       <button className="chip" aria-pressed={follow} onClick={() => onFollowChange(!follow)}
         title="켜 두면 피드백이 있는 프레임에 오면 피드백 탭으로 넘어가 해당 피드백을 보여줍니다">현재 프레임 따라가기</button>
     </div>

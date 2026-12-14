@@ -479,3 +479,4 @@ details.hint > summary { cursor: pointer; }
 .work-date.editable { cursor: pointer; }
 .work-date.editable:hover { border-color: var(--accent); }
 .work-date-input { pointer-events: auto; height: 26px; width: 150px; font-size: 12px; padding: 0 6px; }
+.seg-copy { border: 1px dashed var(--line); border-radius: var(--radius); padding: 10px 12px; display: grid; gap: 8px; margin-bottom: 12px; background: var(--bg-2); }
