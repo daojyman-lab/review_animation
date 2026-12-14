@@ -11,27 +11,58 @@ export function segmentAt(segments: Segment[], frame: number) {
   return segments.find((segment) => frame >= segment.start && frame <= segment.end);
 }
 
-export function topLevel(feedback: Feedback[]) {
-  return feedback.filter((item) => !item.parentId);
+export type FeedbackFilters = { versionId: string; motionId: string; status: 'all' | 'open' | 'done' };
+export const defaultFeedbackFilters: FeedbackFilters = { versionId: '', motionId: '', status: 'all' };
+
+export function feedbackInSegment(item: Feedback, segment: Segment) {
+  // A frame may have moved to another segment after an edit. Ranges include both ends.
+  return item.frame !== null
+    ? item.frame <= segment.end && (item.endFrame ?? item.frame) >= segment.start
+    : !!item.motionId && (item.motionId === segment.motionId || segment.mergedFrom.includes(item.motionId));
 }
 
-export function repliesOf(feedback: Feedback[], id: string) {
-  return feedback.filter((item) => item.parentId === id);
-}
+/** Filter root threads only. A motion can span versions with different frame boundaries. */
+export function filterFeedback(versions: Version[], feedback: Feedback[], requested: FeedbackFilters) {
+  const newestFirst = [...versions].sort((a, b) => b.number - a.number);
+  const chosen = versions.find(v => v.id === requested.versionId);
+  const scope = chosen ? [chosen] : newestFirst;
+  const motions = new Map<string, { segment: Segment; number: number; shared: boolean }>();
+  for (const version of scope) {
+    for (const segment of version.segments) {
+      const prev = motions.get(segment.motionId);
+      if (prev) prev.shared = true;
+      else motions.set(segment.motionId, { segment, number: version.number, shared: false });
+    }
+  }
+  const motionId = motions.has(requested.motionId) || ['general', 'unassigned'].includes(requested.motionId) ? requested.motionId : '';
+  const filters = { ...requested, versionId: chosen?.id ?? '', motionId };
+  const replies = new Map<string, Feedback[]>();
+  const byVersion = new Map(scope.map(v => [v.id, [] as Feedback[]]));
+  for (const item of feedback) {
+    if (item.parentId) {
+      const thread = replies.get(item.parentId) ?? [];
+      thread.push(item);
+      replies.set(item.parentId, thread);
+    } else byVersion.get(item.versionId)?.push(item);
+  }
 
-/** Earlier-version feedback that continues as a to-do on this version's motions. */
-export function carriedTodos(feedback: Feedback[], versions: Version[], current: Version) {
-  const earlier = new Set(versions.filter((version) => version.number < current.number).map((version) => version.id));
-  const keys = new Set(current.segments.flatMap(motionKeys));
-  return topLevel(feedback).filter((item) => earlier.has(item.versionId) && item.motionId && keys.has(item.motionId)
-    && (!item.done || item.doneVersionId === current.id));
-}
-
-/** Unresolved earlier feedback whose motion no longer exists in this version. */
-export function orphanTodos(feedback: Feedback[], versions: Version[], current: Version) {
-  const earlier = new Set(versions.filter((version) => version.number < current.number).map((version) => version.id));
-  const keys = new Set(current.segments.flatMap(motionKeys));
-  return topLevel(feedback).filter((item) => earlier.has(item.versionId) && !item.done && item.motionId && !keys.has(item.motionId));
+  let openCount = 0;
+  const groups = scope.map(version => {
+    const selected = segmentForMotion(version, motionId);
+    const anchor = (item: Feedback) => item.frame ?? segmentForMotion(version, item.motionId)?.start ?? -1;
+    const items = byVersion.get(version.id)!.filter(item => {
+      const general = item.frame === null && !item.motionId;
+      if (motionId === 'general') return general;
+      if (motionId === 'unassigned') return !general && !version.segments.some(s => feedbackInSegment(item, s));
+      if (!motionId) return true;
+      return selected ? feedbackInSegment(item, selected) : item.motionId === motionId;
+    });
+    openCount += items.filter(item => !item.done).length;
+    const visible = items.filter(item => filters.status === 'all' || item.done === (filters.status === 'done'));
+    visible.sort((a, b) => anchor(a) - anchor(b) || a.createdAt - b.createdAt);
+    return { version, items: visible };
+  }).filter(group => group.items.length);
+  return { filters, versions: newestFirst, motions: [...motions.values()], replies, groups, openCount };
 }
 
 export function newMotionId() {

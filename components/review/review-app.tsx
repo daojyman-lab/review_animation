@@ -26,12 +26,11 @@ import { TrajectoryPanel, MaxImportDialog, type TrajectoryEdit } from './traject
 import { layersForView, paintTrajectory, PATH_COLORS, type PathRange } from './trajectory';
 import { useLive, type LivePane, type LiveState } from './live';
 import { DrawToolbar, LayoutPicker, SKETCH_COLORS, layoutOf, type LayoutId } from './draw-toolbar';
-import { addSegmentAt, carriedTodos, copySegments, type CopyMode, motionKeys, segmentAt, segmentForMotion, splitSegments, topLevel } from './logic';
+import { addSegmentAt, copySegments, type CopyMode, defaultFeedbackFilters, feedbackInSegment, filterFeedback, motionKeys, segmentAt, segmentForMotion, splitSegments } from './logic';
 
 const viewUploadFailed = (names: string[]) => `초안은 만들었지만 ${names.join(', ')} 시점을 올리지 못했습니다. ⋯ 메뉴에서 다시 추가해 주세요.`;
 const HUD_KEY = 'fr_hud';
 const FOLLOW_KEY = 'fr_follow_feedback';
-const EARLIER_KEY = 'fr_show_earlier_feedback';
 const isoDate = (ms: number) => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const SPEEDS = [0.1, 0.25, 0.5, 1, 1.5, 2];
 const GUEST_KEY = 'fr_guest_name';
@@ -113,10 +112,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
   const [follow, setFollowState] = useState(true);
   useEffect(() => { if (readLocal(FOLLOW_KEY) === '0') setFollowState(false); }, []);
   const setFollow = (value: boolean) => { setFollowState(value); writeLocal(FOLLOW_KEY, value ? '1' : '0'); };
-  /** Show earlier versions' unresolved feedback carried over onto this version's motions. */
-  const [showEarlier, setShowEarlierState] = useState(true);
-  useEffect(() => { if (readLocal(EARLIER_KEY) === '0') setShowEarlierState(false); }, []);
-  const setShowEarlier = (value: boolean) => { setShowEarlierState(value); writeLocal(EARLIER_KEY, value ? '1' : '0'); };
+  const [feedbackFilters, setFeedbackFilters] = useState(defaultFeedbackFilters);
   const [editSegments, setEditSegments] = useState<Segment[] | null>(null);
   const [savingSegments, setSavingSegments] = useState(false);
   const [dialog, setDialog] = useState<'version' | 'view' | 'help' | 'guest' | 'maxImport' | null>(null);
@@ -206,6 +202,12 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
   }, [data, versionId, main.player]);
 
   const version = data?.versions.find((v) => v.id === versionId) ?? null;
+  const feedbackList = useMemo(() => {
+    const versions = data?.versions ?? [];
+    const sources = editSegments ? versions.map(v => v.id === versionId ? { ...v, segments: editSegments } : v) : versions;
+    return filterFeedback(sources, data?.feedback ?? [], feedbackFilters);
+  }, [data?.versions, data?.feedback, versionId, editSegments, feedbackFilters]);
+  const versionFeedback = useMemo(() => feedbackList.groups.find(group => group.version.id === versionId)?.items ?? [], [feedbackList, versionId]);
   const view = version ? version.views.find((v) => v.id === viewId) ?? version.views.find((v) => v.primary) ?? version.views[0] : null;
   const segments = editSegments ?? version?.segments ?? [];
   const frameCount = version?.frameCount ?? 1;
@@ -581,30 +583,37 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
   // ----- navigation -----
   function openFeedback(item: Feedback) {
     if (!data) return;
-    userMove();
-    setActiveId(item.id);
     const target = data.versions.find((v) => v.id === item.versionId);
     if (!target) return;
+    if (target.id !== version?.id && (editSegments || pathEdit) && !confirm('저장하지 않은 편집을 버리고 피드백이 작성된 버전으로 이동할까요?')) return;
+    userMove();
+    setActiveId(item.id);
+    setTab('feedback');
     const camera = item.viewId ? target.views.find((v) => v.id === item.viewId)
       : item.source === 'syncsketch' ? target.views.find((v) => v.primary) : undefined;
     const anchorSegment = item.motionId ? segmentForMotion(target, item.motionId) : undefined;
     const targetFrame = item.frame ?? anchorSegment?.start ?? 0;
-    if (item.frame === null && item.motionId) setSelectedMotion(anchorSegment?.motionId ?? null);
-    else if (selectedSegment && (targetFrame < selectedSegment.start || targetFrame > selectedSegment.end)) setSelectedMotion(null);
     // Whole-version feedback has no frame to jump to: stay where we are.
     if (item.frame === null && !item.motionId && target.id === version?.id) {
       if (camera) setViewId(camera.id);
       return;
     }
     if (target.id !== version?.id) {
+      pauseAll();
       setEditSegments(null);
+      setRangeDraft(null);
+      setDrawing(false);
+      setPathEdit(null);
+      setCuts(null);
       setCompare(null);
       setVersionId(target.id);
-      setViewId(item.viewId);
+      setViewId(camera?.id ?? null);
       main.player.frame = targetFrame;
-      if (item.frame === null && item.motionId) setSelectedMotion(anchorSegment?.motionId ?? null);
+      setSelectedMotion(item.frame === null ? anchorSegment?.motionId ?? null : null);
       return;
     }
+    if (item.frame === null && item.motionId) setSelectedMotion(anchorSegment?.motionId ?? null);
+    else if (selectedSegment && (targetFrame < selectedSegment.start || targetFrame > selectedSegment.end)) setSelectedMotion(null);
     if (camera && camera.id !== view?.id) {
       if (mainCut) { pauseAll(); setCuts(null); }
       setViewId(camera.id);
@@ -665,7 +674,9 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
     }
     const anchor = input.range?.start ?? frame;
     const here = segmentAt(segments, anchor);
-    const ok = await act(() => api(withShare(`/api/versions/${version.id}/feedback`, shareToken), { method: 'POST', json: input.parentId
+    const targetId = input.parentId ? data?.feedback.find(item => item.id === input.parentId)?.versionId : version.id;
+    if (!targetId) return false;
+    const ok = await act(() => api(withShare(`/api/versions/${targetId}/feedback`, shareToken), { method: 'POST', json: input.parentId
       ? { text: input.text, parentId: input.parentId, guestName: guest }
       : input.scope === 'version'
         ? { text: input.text, frame: null, motionId: null, viewId: null, guestName: guest }
@@ -907,7 +918,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
     if (key === 'c' || key === 'C') { event.preventDefault(); setTab('feedback'); setTimeout(() => composerRef.current?.focus(), 0); return; }
     if ((key === 's' || key === 'S') && editSegments) { splitHere(); return; }
     if (key === '[' || key === ']') {
-      const frames = [...new Set(topLevel(data?.feedback ?? []).filter((item) => item.versionId === version?.id && item.frame !== null).map((item) => item.frame!))].sort((a, b) => a - b);
+      const frames = [...new Set(versionFeedback.flatMap(item => item.frame === null ? [] : [item.frame]))].sort((a, b) => a - b);
       const next = key === ']' ? frames.find((f) => f > frame) : [...frames].reverse().find((f) => f < frame);
       if (next !== undefined) seek(next);
       return;
@@ -922,7 +933,6 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
   }, []);
 
   // ----- derived for render -----
-  const versionFeedback = useMemo(() => data && version ? topLevel(data.feedback).filter((item) => item.versionId === version.id) : [], [data, version]);
   const followIds = useMemo(() => follow ? versionFeedback.filter((item) => feedbackAt(item, frame)).map((item) => item.id) : [], [follow, versionFeedback, frame]);
   const followKey = followIds.join(',');
   // Landing on a frame with feedback (stepping, scrubbing, seeking) brings the feedback tab forward,
@@ -933,20 +943,23 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
     if (focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement || focused instanceof HTMLSelectElement) return;
     setTab('feedback');
   }, [followKey]);
-  const carried = useMemo(() => data && version && showEarlier ? carriedTodos(data.feedback, data.versions, version) : [], [data, version, showEarlier]);
   const markers: Marker[] = versionFeedback.filter((item) => item.frame !== null).map((item) => ({
     id: item.id, frame: item.frame!, endFrame: item.endFrame, done: item.done, sketch: item.strokes.length > 0 || !!item.image,
   }));
   for (const f of ink.frames) {
     markers.push({ id: 'ink-' + f, frame: f, done: false, sketch: true, standalone: true });
   }
-  const badges: Record<string, number> = {};
-  for (const segment of segments) {
-    const keys = new Set(motionKeys(segment));
-    badges[segment.motionId] = versionFeedback.filter((item) => !item.done && (item.frame !== null ? (item.endFrame ?? item.frame) >= segment.start && item.frame <= segment.end : keys.has(item.motionId ?? ''))).length
-      + carried.filter((item) => !item.done && keys.has(item.motionId ?? '')).length;
-  }
-  const openCount = versionFeedback.filter((item) => !item.done).length + carried.filter((item) => !item.done).length;
+  const badges = useMemo(() => {
+    const counts: Record<string, number> = {};
+    const earlier = feedbackList.groups.flatMap(group => version && group.version.number < version.number ? group.items : []);
+    for (const segment of segments) {
+      const keys = new Set(motionKeys(segment));
+      counts[segment.motionId] = versionFeedback.filter(item => !item.done && feedbackInSegment(item, segment)).length
+        + earlier.filter(item => !item.done && keys.has(item.motionId ?? '')).length;
+    }
+    return counts;
+  }, [feedbackList, version, versionFeedback, segments]);
+  const openCount = feedbackList.openCount;
   const shownStrokes = playing || !view ? [] : versionFeedback
     .filter((item) => item.frame === frame && item.strokes.length > 0 && (item.viewId === view.id || (item.viewId === null && view.primary)))
     .flatMap((item) => item.strokes);
@@ -1254,8 +1267,8 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
             <button className="side-tab" role="tab" aria-selected={tab === 'paths'} onClick={() => setTab('paths')}><I.Loop size={14} />궤적{pathLayers.length > 0 && <span className="n">{pathLayers.length}</span>}</button>
             <button className="side-tab" role="tab" aria-selected={tab === 'refs'} onClick={() => setTab('refs')}><I.Image size={14} />레퍼런스{references.length > 0 && <span className="n">{references.length}</span>}</button>
           </div>
-          {tab === 'feedback' && <FeedbackPanel data={data} version={{ ...version, segments }} frame={frame} selectedMotion={selectedMotion} activeId={activeId} onOpen={openFeedback}
-            follow={follow} onFollowChange={setFollow} followIds={followIds} playing={playing} showEarlier={showEarlier} onShowEarlierChange={setShowEarlier}
+          {tab === 'feedback' && <FeedbackPanel data={data} version={{ ...version, segments }} frame={frame} list={feedbackList} onFilter={setFeedbackFilters} activeId={activeId} onOpen={openFeedback}
+            follow={follow} onFollowChange={setFollow} followIds={followIds} playing={playing}
             rangeText={rangeText} setRangeText={setRangeText} bounds={rangeBounds} range={commentRange} drawing={drawing}
             onToggleDraw={() => { if (drawing) setDrawing(false); else chooseTool(tool); }} onSubmit={submitFeedback} onToggleDone={toggleDone} onEdit={editFeedback} onDelete={deleteFeedback} onReassign={reassign} composerRef={composerRef} canReassign={perms.canUpload && !editSegments} />}
           {tab === 'segments' && <SegmentsPanel version={version} previous={previous} segments={segments} editing={!!editSegments} canEdit={perms.canUpload}

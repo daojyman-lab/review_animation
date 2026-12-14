@@ -163,7 +163,15 @@
   .side-scroll { min-height: 84px; }
   .side-section { padding: 10px 12px; }
   .side-section > .row { flex-wrap: wrap; }
-  .filter-bar, .composer-meta { padding: 7px 10px 0; flex: none; overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none; }
+  .feedback-feed { min-height: 100px; overflow: auto; container: feed / size; }
+  /* On short screens scroll the filters with the threads to keep the composer in reach. */
+  @container feed (max-height: 215px) {
+    .side-scroll { flex: none; overflow: visible; }
+    .side-section { padding-top: 6px; }
+  }
+  .filter-bar { padding: 7px 10px 0; gap: 5px; }
+  .feedback-selects .select.sm { font-size: 13px; padding-inline: 5px; }
+  .feedback-status, .composer-meta { flex: none; overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none; }
   .filter-bar .chip, .composer-meta > button { white-space: nowrap; flex: none; min-height: 31px; }
   .fb { gap: 5px; padding: 8px; }
   .fb-head { gap: 6px; }
@@ -271,7 +279,8 @@
   .transport { padding-block: 2px; }
   .side-scroll { min-height: 74px; }
   .side .side-tabs { position: sticky; top: 0; z-index: 1; background: var(--panel); }
-  .filter-bar { padding-top: 3px; }
+  .filter-bar { padding-top: 3px; gap: 3px; }
+  .feedback-selects :is(.select.sm, .btn.sm) { min-height: 30px; }
   .filter-bar .chip { min-height: 27px; }
   .composer { padding-inline: 6px; }
   .cut-panel { max-height: 74px; }

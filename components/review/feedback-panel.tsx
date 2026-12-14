@@ -1,25 +1,23 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Feedback, Segment, Version, WorkPayload } from '@/lib/types';
 import type { FrameRange } from './compare-ranges';
 import { frameLabel } from './feedback-range';
 import { timeAgo } from '../api';
 import { Avatar } from '../ui';
 import { Check, Pen, Reply, Trash } from '../icons';
-import { carriedTodos, orphanTodos, repliesOf, segmentAt, topLevel } from './logic';
+import { defaultFeedbackFilters, type FeedbackFilters, type filterFeedback, segmentAt, segmentForMotion } from './logic';
 
-type Filter = 'all' | 'open' | 'done';
 type Scope = 'frame' | 'range' | 'motion' | 'version';
 export type FeedbackInput = { text: string; scope: Scope; parentId?: string; range?: FrameRange };
-
-const isGeneral = (item: Feedback) => item.frame === null && !item.motionId;
 
 type Props = {
   data: WorkPayload;
   version: Version;
   frame: number;
-  selectedMotion: string | null;
+  list: ReturnType<typeof filterFeedback>;
+  onFilter: (filters: FeedbackFilters) => void;
   activeId: string | null;
   onOpen: (item: Feedback) => void;
   bounds: FrameRange;
@@ -40,53 +38,25 @@ type Props = {
   onFollowChange: (value: boolean) => void;
   followIds: string[];
   playing: boolean;
-  /** Show earlier versions' feedback that carries over onto this version. */
-  showEarlier: boolean;
-  onShowEarlierChange: (value: boolean) => void;
 };
 
-export function FeedbackPanel({ data, version, frame, selectedMotion, activeId, onOpen, bounds, range, rangeText, setRangeText, onToggleDraw, drawing, onSubmit,
-  onToggleDone, onEdit, onDelete, onReassign, composerRef, canReassign, follow, onFollowChange, followIds, playing, showEarlier, onShowEarlierChange }: Props) {
-  const [filter, setFilter] = useState<Filter>('all');
-  const [onlyMotion, setOnlyMotion] = useState(false);
+export function FeedbackPanel({ data, version, frame, list, onFilter, activeId, onOpen, bounds, range, rangeText, setRangeText, onToggleDraw, drawing, onSubmit,
+  onToggleDone, onEdit, onDelete, onReassign, composerRef, canReassign, follow, onFollowChange, followIds, playing }: Props) {
+  const { filters, versions, motions, groups, openCount, replies } = list;
+  const filtered = !!filters.versionId || !!filters.motionId || filters.status !== 'all';
+  function changeFilters(next: FeedbackFilters) {
+    if (scroller.current) scroller.current.scrollTop = 0;
+    onFilter(next);
+  }
   const [text, setText] = useState('');
   const [scope, setScope] = useState<Scope>('frame');
   const [busy, setBusy] = useState(false);
-  const versionName = (id: string) => `V${data.versions.find((item) => item.id === id)?.number ?? '?'}`;
-  const motionName = (motionId: string | null, source?: Version) => {
-    if (!motionId) return null;
-    for (const v of source ? [source, ...data.versions] : [version, ...data.versions]) {
-      const segment = v.segments.find((item) => item.motionId === motionId || item.mergedFrom.includes(motionId));
-      if (segment) return segment.name;
-    }
-    return null;
-  };
   const segmentHere = segmentAt(version.segments, frame);
   function chooseScope(next: Scope) {
     setRangeText(next === 'range' ? frame + '~' + frame : null);
     setScope(next === 'range' ? 'frame' : next);
   }
   const effectiveScope: Scope = rangeText !== null ? 'range' : scope === 'version' ? 'version' : scope === 'motion' && segmentHere ? 'motion' : 'frame';
-
-  const own = useMemo(() => {
-    const items = topLevel(data.feedback).filter((item) => item.versionId === version.id);
-    const anchor = (item: Feedback) => item.frame ?? version.segments.find((segment) => segment.motionId === item.motionId)?.start ?? 0;
-    return items.sort((a, b) => anchor(a) - anchor(b) || a.createdAt - b.createdAt);
-  }, [data.feedback, version]);
-  const allCarried = useMemo(() => carriedTodos(data.feedback, data.versions, version), [data.feedback, data.versions, version]);
-  const allOrphans = useMemo(() => canReassign ? orphanTodos(data.feedback, data.versions, version) : [], [data, version, canReassign]);
-  const carried = showEarlier ? allCarried : [];
-  const orphans = showEarlier ? allOrphans : [];
-  const earlierCount = allCarried.length + allOrphans.length;
-
-  const selected = version.segments.find((s) => s.motionId === selectedMotion);
-  const pass = (item: Feedback) => (filter === 'all' || (filter === 'open' ? !item.done : item.done))
-    && (!onlyMotion || !selectedMotion || item.motionId === selectedMotion || (item.frame !== null && selected && item.frame <= selected.end && (item.endFrame ?? item.frame) >= selected.start));
-  const general = own.filter(isGeneral);
-  const visibleGeneral = general.filter((item) => filter === 'all' || (filter === 'open' ? !item.done : item.done));
-  const visibleOwn = own.filter((item) => !isGeneral(item)).filter(pass);
-  const visibleCarried = carried.filter(pass);
-  const openCount = own.filter((item) => !item.done).length + carried.filter((item) => !item.done).length;
 
   // Which notes are "here". While playing, a frame's notes stay lit until the next noted frame so they can be read.
   const [lit, setLit] = useState<string[]>([]);
@@ -119,50 +89,60 @@ export function FeedbackPanel({ data, version, frame, selectedMotion, activeId, 
   };
 
   return <>
-    <div className="filter-bar">
-      {(['all', 'open', 'done'] as Filter[]).map((value) => <button key={value} className="chip" aria-pressed={filter === value} onClick={() => setFilter(value)}>
-        {value === 'all' ? '전체' : value === 'open' ? `미해결 ${openCount}` : '완료'}</button>)}
-      <span className="spacer" />
-      {selectedMotion && <button className="chip" aria-pressed={onlyMotion} onClick={() => setOnlyMotion(!onlyMotion)}>선택 구간만</button>}
-      {(earlierCount > 0 || !showEarlier) && <button className="chip" aria-pressed={showEarlier} onClick={() => onShowEarlierChange(!showEarlier)}
-        title={showEarlier ? '이전 버전에서 이어진 피드백을 숨기고 이 버전 피드백만 봅니다' : '이전 버전에서 이어진 피드백을 다시 보여줍니다'}>
-        이전 버전<span className="filter-extra"> 피드백</span>{earlierCount > 0 && ` ${earlierCount}`}</button>}
-      <button className="chip" aria-pressed={follow} onClick={() => onFollowChange(!follow)}
-        title="켜 두면 피드백이 있는 프레임에 오면 피드백 탭으로 넘어가 해당 피드백을 보여줍니다"><span className="filter-extra">현재 프레임 </span>따라가기</button>
-    </div>
-    <div className="side-scroll" ref={scroller}>
-      {visibleGeneral.length > 0 && <div className="side-section general-section">
-        <h4>{versionName(version.id)} 전체 피드백 <span className="n">{visibleGeneral.length}</span></h4>
-        {visibleGeneral.map((item) => <Item key={item.id} item={item} data={data} active={activeId === item.id} {...actions} />)}
-      </div>}
-      {visibleCarried.length > 0 && <div className="side-section">
-        <h4>이전 버전에서 이어진 할 일 <span className="n">{visibleCarried.length}</span></h4>
-        {visibleCarried.map((item) => <Item key={item.id} item={item} data={data} active={activeId === item.id} {...actions} carried
-          originLabel={`${versionName(item.versionId)}${item.frame !== null ? ` · ${frameLabel(item)}` : ''}`} motionLabel={motionName(item.motionId)}
-          reassign={canReassign && version.segments.length > 1 ? { segments: version.segments, onPick: (motionId) => onReassign(item, motionId) } : undefined} />)}
-      </div>}
-      <div className="side-section">
-        <h4>{versionName(version.id)} {general.length ? '프레임 · 구간 피드백' : '피드백'} <span className="n">{visibleOwn.length}</span></h4>
-        {visibleOwn.length === 0 && <div className="empty" style={{ padding: '28px 8px' }}>
-          <h3>{own.length > general.length ? '조건에 맞는 피드백이 없습니다' : '아직 프레임 피드백이 없습니다'}</h3>
-          {own.length === general.length && data.permissions.canComment && <span>프레임을 고른 뒤 코멘트를 남기거나 스케치하세요.</span>}
-        </div>}
-        {visibleOwn.map((item) => <Item key={item.id} item={item} data={data} active={activeId === item.id} here={item.endFrame != null ? followIds.includes(item.id) : lit.includes(item.id)} {...actions}
-          motionLabel={item.frame === null ? motionName(item.motionId) : null} />)}
+    <div className="feedback-feed">
+      <div className="filter-bar">
+        <div className="feedback-selects">
+          <select className="select sm" aria-label="피드백 버전" value={filters.versionId}
+            onChange={e => changeFilters({ ...filters, versionId: e.target.value })}>
+            <option value="">전체 버전</option>
+            {versions.map(v => <option key={v.id} value={v.id}>V{v.number}{v.id === version.id ? ' (현재)' : ''}</option>)}
+          </select>
+          <select className="select sm" aria-label="피드백 구간" value={filters.motionId}
+            onChange={e => changeFilters({ ...filters, motionId: e.target.value })}>
+            <option value="">전체 구간</option>
+            <option value="general">버전 총평</option>
+            {motions.map(({ segment, number, shared }) => <option key={segment.motionId} value={segment.motionId}>
+              {segment.name}{filters.versionId || versions.length === 1 ? ` · ${segment.start}–${segment.end}f` : shared ? '' : ` · V${number}`}
+            </option>)}
+            <option value="unassigned">구간 미지정</option>
+          </select>
+          <button className="btn ghost sm" disabled={!filtered} onClick={() => changeFilters(defaultFeedbackFilters)}
+            aria-label="피드백 필터 초기화" title="피드백 필터 초기화">초기화</button>
+        </div>
+        <div className="feedback-status">
+          {(['all', 'open', 'done'] as const).map(status => <button key={status} className="chip" aria-pressed={filters.status === status}
+            onClick={() => changeFilters({ ...filters, status })}>
+            {status === 'all' ? '전체' : status === 'open' ? `미해결 ${openCount}` : '완료'}</button>)}
+          <span className="spacer" />
+          <button className="chip" aria-pressed={follow} onClick={() => onFollowChange(!follow)}
+            title="선택한 조건에 맞는 피드백이 있는 프레임에서 해당 피드백을 보여줍니다"><span className="filter-extra">현재 프레임 </span>따라가기</button>
+        </div>
       </div>
-      {orphans.length > 0 && <div className="side-section">
-        <h4 style={{ color: 'var(--warn)' }}>연결할 구간이 없는 할 일 <span className="n">{orphans.length}</span></h4>
-        <p className="hint" style={{ margin: '0 0 8px' }}>구간이 나뉘거나 삭제되어 이어갈 곳이 없는 미해결 피드백입니다. 이어갈 구간을 골라 주세요.</p>
-        {orphans.map((item) => <Item key={item.id} item={item} data={data} active={activeId === item.id} {...actions} carried
-          originLabel={`${versionName(item.versionId)}${item.frame !== null ? ` · ${frameLabel(item)}` : ''}`}
-          motionLabel={motionName(item.motionId) ?? '삭제된 구간'}
-          reassign={{ segments: version.segments, orphan: true, onPick: (motionId) => onReassign(item, motionId) }} />)}
-      </div>}
+      <div className="side-scroll" ref={scroller}>
+        {!groups.length && <div className="empty" style={{ padding: '28px 8px' }}>
+          <h3>{filtered ? '조건에 맞는 피드백이 없습니다' : '아직 피드백이 없습니다'}</h3>
+          {!filtered && data.permissions.canComment && <span>프레임을 고른 뒤 코멘트를 남겨 보세요.</span>}
+        </div>}
+        {groups.map(({ version: source, items }) => <div key={source.id} className="side-section">
+          <h4>V{source.number} 피드백 <span className="n">{items.length}</span></h4>
+          {items.map(item => {
+            const earlier = source.number < version.number;
+            const linked = segmentForMotion(version, item.motionId);
+            const canLink = earlier && canReassign && item.motionId && version.segments.length > 0 && (!linked || version.segments.length > 1);
+            const motion = segmentForMotion(source, item.motionId) ?? linked;
+            return <Item key={item.id} item={item} data={data} replies={replies.get(item.id) ?? []} active={activeId === item.id}
+              here={item.endFrame != null ? followIds.includes(item.id) : lit.includes(item.id)} {...actions}
+              originLabel={filters.versionId ? undefined : `V${source.number}`}
+              motionLabel={item.frame === null && item.motionId ? motion?.name ?? '삭제된 구간' : null}
+              reassign={canLink ? { segments: version.segments, orphan: !linked, onPick: motionId => onReassign(item, motionId) } : undefined} />;
+          })}
+        </div>)}
+      </div>
     </div>
     {data.permissions.canComment && <div className="composer">
       <div className="composer-meta">
         <button className="target-chip" aria-pressed={effectiveScope === 'version'} onClick={() => chooseScope('version')}
-          title="프레임 지정 없이 이 버전 전체에 대한 코멘트">{versionName(version.id)} 전체</button>
+          title="프레임 지정 없이 이 버전 전체에 대한 코멘트">V{version.number} 전체</button>
         <button className="target-chip" aria-pressed={effectiveScope === 'frame'} onClick={() => chooseScope('frame')}>{frame}f 프레임</button>
         <button className="target-chip" aria-pressed={effectiveScope === 'range'} onClick={() => chooseScope('range')}
           title="시작~끝 프레임 입력 또는 타임라인에서 Shift+드래그">범위</button>
@@ -178,7 +158,7 @@ export function FeedbackPanel({ data, version, frame, selectedMotion, activeId, 
           onClick={() => range && setRangeText(Math.min(range.start, frame) + '~' + Math.max(range.start, frame))}>현재까지</button>
         <span className="hint">{range ? (range.end - range.start + 1) + '프레임' : bounds.start + '~' + bounds.end + 'f 안에서 입력'}</span>
       </div>}
-      <textarea ref={composerRef} className="textarea" rows={2} aria-label="피드백 내용" placeholder={effectiveScope === 'range' ? '선택한 프레임 범위에 코멘트 남기기…' : effectiveScope === 'version' ? `프레임 지정 없이 ${versionName(version.id)} 전체에 대한 코멘트…` : effectiveScope === 'frame' ? `${frame}f에 코멘트 남기기…` : `${segmentHere?.name} 구간 전체에 대한 코멘트…`}
+      <textarea ref={composerRef} className="textarea" rows={2} aria-label="피드백 내용" placeholder={effectiveScope === 'range' ? '선택한 프레임 범위에 코멘트 남기기…' : effectiveScope === 'version' ? `프레임 지정 없이 V${version.number} 전체에 대한 코멘트…` : effectiveScope === 'frame' ? `${frame}f에 코멘트 남기기…` : `${segmentHere?.name} 구간 전체에 대한 코멘트…`}
         value={text} onChange={(event) => setText(event.target.value)}
         onKeyDown={(event) => { if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void submit(); } if (event.key === 'Escape') event.currentTarget.blur(); }} />
       <div className="row composer-submit"><span className="hint">Ctrl+Enter로 등록</span><span className="spacer" />
@@ -241,12 +221,11 @@ function Message({ item, data, onEdit, onDelete, onToggleDone, replyCount, child
   </>;
 }
 
-function Item({ item, data, active, here, onOpen, carried, originLabel, motionLabel, onToggleDone, onEdit, onDelete, onReply, reassign }: {
-  item: Feedback; data: WorkPayload; active: boolean; here?: boolean; onOpen: (item: Feedback) => void; carried?: boolean; originLabel?: string; motionLabel?: string | null;
+function Item({ item, data, replies, active, here, onOpen, originLabel, motionLabel, onToggleDone, onEdit, onDelete, onReply, reassign }: {
+  item: Feedback; data: WorkPayload; replies: Feedback[]; active: boolean; here?: boolean; onOpen: (item: Feedback) => void; originLabel?: string; motionLabel?: string | null;
   reassign?: { segments: Segment[]; orphan?: boolean; onPick: (motionId: string) => void };
   onToggleDone: Props['onToggleDone']; onEdit: Props['onEdit']; onDelete: Props['onDelete']; onReply: (parentId: string, text: string) => Promise<boolean>;
 }) {
-  const replies = repliesOf(data.feedback, item.id);
   const cameras = data.versions.find((version) => version.id === item.versionId)?.views;
   const camera = cameras && cameras.length > 1 && cameras.find((view) => item.viewId ? view.id === item.viewId : item.source === 'syncsketch' && view.primary);
   const [replying, setReplying] = useState(false);
@@ -255,10 +234,10 @@ function Item({ item, data, active, here, onOpen, carried, originLabel, motionLa
   return <div data-fb={item.id} className={`fb${active ? ' active' : ''}${here ? ' here' : ''}${item.done ? ' done' : ''}`} onClick={() => onOpen(item)}>
     <Message item={item} data={data} onToggleDone={onToggleDone} onEdit={onEdit} onDelete={onDelete} replyCount={replies.length}>
       <div className="fb-tags">
-        {carried && originLabel && <span className="frame-tag origin" title="작성된 버전과 프레임">{originLabel}</span>}
-        {!carried && item.frame !== null && <span className="frame-tag">{frameLabel(item)}</span>}
+        {originLabel && <span className="frame-tag origin" title="작성된 버전">{originLabel}</span>}
+        {item.frame !== null && <span className="frame-tag">{frameLabel(item)}</span>}
         {camera && <span className="frame-tag seg-tag">{camera.name}</span>}
-        {motionLabel && <span className="frame-tag seg-tag">{carried ? motionLabel : `구간 · ${motionLabel}`}</span>}
+        {motionLabel && <span className="frame-tag seg-tag">구간 · {motionLabel}</span>}
         {(item.strokes.length > 0 || item.image) && <span className="frame-tag seg-tag"><Pen size={11} />&nbsp;스케치</span>}
         {item.external && <span className="frame-tag ext">외부</span>}
         {item.source && <span className={`frame-tag src-${item.source}`}>{item.source === 'discord' ? '디스코드' : '싱크스케치'}</span>}
