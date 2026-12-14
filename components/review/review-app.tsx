@@ -18,11 +18,12 @@ import { TrajectoryPanel, MaxImportDialog, type TrajectoryEdit } from './traject
 import { layersForView, paintTrajectory, PATH_COLORS, type PathRange } from './trajectory';
 import { useLive, type LivePane, type LiveState } from './live';
 import { DrawToolbar, LayoutPicker, SKETCH_COLORS, layoutOf, type LayoutId } from './draw-toolbar';
-import { addSegmentAt, carriedTodos, motionKeys, segmentAt, segmentForMotion, splitSegments, topLevel } from './logic';
+import { addSegmentAt, carriedTodos, copySegments, type CopyMode, motionKeys, segmentAt, segmentForMotion, splitSegments, topLevel } from './logic';
 
 const viewUploadFailed = (names: string[]) => `초안은 만들었지만 ${names.join(', ')} 시점을 올리지 못했습니다. ⋯ 메뉴에서 다시 추가해 주세요.`;
 const HUD_KEY = 'fr_hud';
 const FOLLOW_KEY = 'fr_follow_feedback';
+const EARLIER_KEY = 'fr_show_earlier_feedback';
 const DOCK_KEY = 'fr_ref_dock';
 const isoDate = (ms: number) => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const SPEEDS = [0.1, 0.25, 0.5, 1, 1.5, 2];
@@ -70,6 +71,10 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
   const [follow, setFollowState] = useState(true);
   useEffect(() => { if (localStorage.getItem(FOLLOW_KEY) === '0') setFollowState(false); }, []);
   const setFollow = (value: boolean) => { setFollowState(value); localStorage.setItem(FOLLOW_KEY, value ? '1' : '0'); };
+  /** Show earlier versions' unresolved feedback carried over onto this version's motions. */
+  const [showEarlier, setShowEarlierState] = useState(true);
+  useEffect(() => { if (localStorage.getItem(EARLIER_KEY) === '0') setShowEarlierState(false); }, []);
+  const setShowEarlier = (value: boolean) => { setShowEarlierState(value); localStorage.setItem(EARLIER_KEY, value ? '1' : '0'); };
   const [editSegments, setEditSegments] = useState<Segment[] | null>(null);
   const [savingSegments, setSavingSegments] = useState(false);
   const [dialog, setDialog] = useState<'version' | 'view' | 'help' | 'guest' | 'maxImport' | null>(null);
@@ -534,6 +539,19 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
     if (ok !== undefined) { setVersionId(null); await load(); live.notifyChanged(); }
   }
 
+  function copyFrom(sourceId: string, mode: CopyMode) {
+    const source = data?.versions.find((item) => item.id === sourceId);
+    if (!version || !source) return;
+    const base = editSegments ?? version.segments.map((segment) => ({ ...segment, mergedFrom: [...segment.mergedFrom] }));
+    const next = copySegments(base, source.segments, mode, frameCount);
+    if (!next.length) { toast(`V${source.number} 구간이 모두 V${version.number} 길이(${frameCount}f)를 벗어납니다.`, true); return; }
+    const added = next.filter((segment) => !base.some((item) => item.motionId === segment.motionId)).length;
+    if (mode === 'merge' && added === 0) { toast(`V${source.number}에서 가져올 새 구간이 없습니다. 같은 동작이 이미 있거나 빈 프레임이 없습니다.`, true); return; }
+    setEditSegments(next);
+    setTab('segments');
+    toast(mode === 'replace' ? `V${source.number} 구간 ${next.length}개를 불러왔습니다. 확인 후 '구간 저장'을 누르세요.` : `V${source.number}에서 구간 ${added}개를 합쳤습니다. 확인 후 '구간 저장'을 누르세요.`);
+  }
+
   async function saveSegments() {
     if (!version || !editSegments) return;
     setSavingSegments(true);
@@ -706,7 +724,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
     if (focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement || focused instanceof HTMLSelectElement) return;
     setTab('feedback');
   }, [followKey]);
-  const carried = useMemo(() => data && version ? carriedTodos(data.feedback, data.versions, version) : [], [data, version]);
+  const carried = useMemo(() => data && version && showEarlier ? carriedTodos(data.feedback, data.versions, version) : [], [data, version, showEarlier]);
   const markers: Marker[] = versionFeedback.filter((item) => item.frame !== null).map((item) => ({ id: item.id, frame: item.frame!, done: item.done, sketch: item.strokes.length > 0 || !!item.image }));
   const badges: Record<string, number> = {};
   for (const segment of segments) {
@@ -981,12 +999,13 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
             <button className="side-tab" role="tab" aria-selected={tab === 'refs'} onClick={() => setTab('refs')}><I.Image size={14} />레퍼런스{references.length > 0 && <span className="n">{references.length}</span>}</button>
           </div>
           {tab === 'feedback' && <FeedbackPanel data={data} version={{ ...version, segments }} frame={frame} selectedMotion={selectedMotion} activeId={activeId} onOpen={openFeedback}
-            follow={follow} onFollowChange={setFollow} followIds={followIds} playing={playing}
+            follow={follow} onFollowChange={setFollow} followIds={followIds} playing={playing} showEarlier={showEarlier} onShowEarlierChange={setShowEarlier}
             pendingStrokes={pending.length} onClearStrokes={() => setPending([])} drawing={drawing}
             onToggleDraw={() => { if (drawing) setDrawing(false); else chooseTool(tool); }} onSubmit={submitFeedback} onToggleDone={toggleDone} onDelete={deleteFeedback} onReassign={reassign} composerRef={composerRef} canReassign={perms.canUpload && !editSegments} />}
           {tab === 'segments' && <SegmentsPanel version={version} previous={previous} segments={segments} editing={!!editSegments} canEdit={perms.canUpload}
             selectedMotion={selectedMotion} onSelect={(segment) => { selectMotion(segment.motionId); seek(segment.start); }} onChange={setEditSegments} onStartEdit={startEdit}
-            onSplit={splitHere} onAdd={addHere} onSave={() => void saveSegments()} onCancel={() => setEditSegments(null)} saving={savingSegments} frameCount={frameCount} />}
+            onSplit={splitHere} onAdd={addHere} onSave={() => void saveSegments()} onCancel={() => setEditSegments(null)} saving={savingSegments} frameCount={frameCount}
+            versions={data.versions} onCopy={copyFrom} />}
           {tab === 'paths' && <TrajectoryPanel view={view} layers={pathLayers} canEdit={perms.member} hidden={hiddenPaths}
             onToggle={(name) => setHiddenPaths((set) => { const next = new Set(set); if (next.has(name)) next.delete(name); else next.add(name); return next; })}
             range={pathRange} onRange={setPathRange} ghostAvailable={!!compareView && !sameVersionCompare} ghost={ghost} onGhost={setGhost}
