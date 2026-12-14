@@ -458,3 +458,7 @@ details.hint > summary { cursor: pointer; }
 
 .frame-tag.general-tag { background: rgba(124, 147, 255, .16); color: var(--accent); font-family: var(--font); }
 .general-section .fb { box-shadow: inset 2px 0 0 rgba(124, 147, 255, .6); }
+.view-rows { display: grid; gap: 6px; }
+.view-row, .view-row-head { display: grid; grid-template-columns: 150px 92px minmax(0, 1fr) auto; gap: 8px; align-items: center; }
+.view-row-head { font-size: 12px; color: var(--muted); }
+.view-file { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

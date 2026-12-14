@@ -13,12 +13,14 @@ import { FeedbackPanel } from './feedback-panel';
 import { SegmentsPanel } from './segments-panel';
 import { RefCard, ReferencesPanel } from './references';
 import { AddViewDialog, NewVersionDialog } from './upload-dialogs';
+
 import { TrajectoryPanel, MaxImportDialog, type TrajectoryEdit } from './trajectory-panel';
 import { layersForView, paintTrajectory, PATH_COLORS, type PathRange } from './trajectory';
 import { useLive, type LiveState } from './live';
 import { DrawToolbar, LayoutPicker, SKETCH_COLORS, layoutOf, type LayoutId } from './draw-toolbar';
 import { addSegmentAt, carriedTodos, motionKeys, segmentAt, segmentForMotion, splitSegments, topLevel } from './logic';
 
+const viewUploadFailed = (names: string[]) => `초안은 만들었지만 ${names.join(', ')} 시점을 올리지 못했습니다. ⋯ 메뉴에서 다시 추가해 주세요.`;
 const SPEEDS = [0.1, 0.25, 0.5, 1, 1.5, 2];
 const GUEST_KEY = 'fr_guest_name';
 
@@ -780,7 +782,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
         <h3>{perms.member ? '아직 올린 영상이 없습니다' : '공개된 버전이 없습니다'}</h3>
         {perms.canUpload && <><span>30fps MP4를 올리면 V1 초안이 만들어집니다.</span><button className="btn primary" onClick={() => setDialog('version')}><I.Upload size={14} />V1 올리기</button></>}
       </div>
-      {dialog === 'version' && <NewVersionDialog workId={workId} nextNumber={1} onClose={() => setDialog(null)} onDone={async (id) => { setDialog(null); await load(); live.notifyChanged(); setVersionId(id); setTab('segments'); }} />}
+      {dialog === 'version' && <NewVersionDialog workId={workId} nextNumber={1} onClose={() => setDialog(null)} onDone={async (id, failed) => { setDialog(null); await load(); live.notifyChanged(); setVersionId(id); setTab('segments'); if (failed.length) toast(viewUploadFailed(failed)); }} />}
     </div>;
   }
 
@@ -910,8 +912,9 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
       </div>
     </div>
     <MuteSync muted={muted} video={main.player.video} />
-    {dialog === 'version' && <NewVersionDialog workId={workId} nextNumber={(data.versions.at(-1)?.number ?? 0) + 1} onClose={() => setDialog(null)}
-      onDone={async (id) => { setDialog(null); setCompare(null); await load(); live.notifyChanged(); setVersionId(id); setTab('segments'); toast('초안을 만들었습니다. 구간을 확인하고 공개하세요.'); }} />}
+    {dialog === 'version' && <NewVersionDialog workId={workId} nextNumber={(data.versions.at(-1)?.number ?? 0) + 1}
+      previousViews={(data.versions.at(-1)?.views ?? []).filter((item) => !item.primary).map((item) => ({ name: item.name, offset: item.offset }))} onClose={() => setDialog(null)}
+      onDone={async (id, failed) => { setDialog(null); setCompare(null); await load(); live.notifyChanged(); setVersionId(id); setTab('segments'); toast(failed.length ? viewUploadFailed(failed) : '초안을 만들었습니다. 구간을 확인하고 공개하세요.'); }} />}
     {dialog === 'view' && <AddViewDialog versionId={version.id} versionNumber={version.number} onClose={() => setDialog(null)}
       onDone={async (id) => { setDialog(null); main.player.frame = frame; await load(); live.notifyChanged(); setViewId(id); toast('카메라 시점을 추가했습니다.'); }} />}
     {dialog === 'maxImport' && <MaxImportDialog view={view} onClose={() => setDialog(null)} onImport={async (layers) => {
