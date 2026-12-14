@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
 import type { Reference, Segment } from '@/lib/types';
 import { withShare } from '../api';
 import { External, Film, Globe, Image as ImageIcon, Pen, Trash, X, Youtube } from '../icons';
@@ -57,12 +57,33 @@ export function YouTubeLoop({ videoId, start, end }: { videoId: string; start: n
 
 const REF_FPS = 30;
 
-/** Uploaded reference clip: muted, loops the chosen range, slow-motion speeds and frame-by-frame stepping. */
-export function VideoLoop({ src, start, end }: { src: string; start: number | null; end: number | null }) {
+/** Follow the review's playhead: `frame` of the main video, counted from `base` (the selected motion's first frame). */
+export type RefSync = { frame: number; base: number; playing: boolean; rate: number };
+
+/** First and last 30fps frame of a clip's loop range. */
+function loopFrames(from: number, end: number | null, duration: number) {
+  const first = Math.floor(from * REF_FPS + 1e-3);
+  const limit = end ?? (Number.isFinite(duration) ? duration : 0);
+  return { first, last: Math.max(first, Math.ceil(limit * REF_FPS) - 1) };
+}
+
+/** Reference frame shown for a main-video frame when synced: the loop range repeats from `base`. */
+export function syncedRefFrame(sync: Pick<RefSync, 'frame' | 'base'>, first: number, last: number) {
+  const length = last - first + 1;
+  return first + ((((sync.frame - sync.base) % length) + length) % length);
+}
+
+/**
+ * Uploaded reference clip: muted, loops the chosen range, slow-motion speeds and frame-by-frame stepping.
+ * With `sync` it stops running on its own and follows the main playhead frame by frame instead.
+ */
+export function VideoLoop({ src, start, end, sync = null }: { src: string; start: number | null; end: number | null; sync?: RefSync | null }) {
   const video = useRef<HTMLVideoElement>(null);
   const [rate, setRate] = useState(1);
   const [paused, setPaused] = useState(false);
   const [frame, setFrame] = useState(0);
+  const [ready, setReady] = useState(false);
+  const synced = !!sync;
   const from = start ?? 0;
   useEffect(() => {
     const el = video.current;
@@ -73,9 +94,10 @@ export function VideoLoop({ src, start, end }: { src: string; start: number | nu
       setFrame(Math.floor(el.currentTime * REF_FPS + 1e-3));
       raf = requestAnimationFrame(tick);
     };
-    const onMeta = () => { if (from > 0) el.currentTime = from; };
-    const onEnded = () => { el.currentTime = from; void el.play().catch(() => undefined); };
+    const onMeta = () => { if (from > 0) el.currentTime = from; setReady(true); };
+    const onEnded = () => { el.currentTime = from; if (!synced) void el.play().catch(() => undefined); };
     const sync = () => setPaused(el.paused);
+    setReady(el.readyState >= 1);
     el.addEventListener('loadedmetadata', onMeta);
     el.addEventListener('ended', onEnded);
     el.addEventListener('play', sync);
@@ -86,16 +108,31 @@ export function VideoLoop({ src, start, end }: { src: string; start: number | nu
       el.removeEventListener('loadedmetadata', onMeta); el.removeEventListener('ended', onEnded);
       el.removeEventListener('play', sync); el.removeEventListener('pause', sync);
     };
-  }, [src, from, end]);
-  useEffect(() => { if (video.current) video.current.playbackRate = rate; }, [rate]);
+  }, [src, from, end, synced]);
+  useEffect(() => { if (video.current) video.current.playbackRate = sync ? sync.rate : rate; }, [rate, sync?.rate]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Synced: line the clip up with the main playhead. While playing, only correct drift so playback stays smooth.
+  useEffect(() => {
+    const el = video.current;
+    if (!el || !sync || !ready) return;
+    const { first, last } = loopFrames(from, end, el.duration);
+    const target = syncedRefFrame(sync, first, last);
+    const time = (target + 0.5) / REF_FPS;
+    if (sync.playing) {
+      if (Math.abs(el.currentTime - time) > 4 / REF_FPS) el.currentTime = time;
+      if (el.paused) void el.play().catch(() => undefined);
+    } else {
+      if (!el.paused) el.pause();
+      if (Math.floor(el.currentTime * REF_FPS + 1e-3) !== target) el.currentTime = time;
+      setFrame(target);
+    }
+  }, [sync?.frame, sync?.base, sync?.playing, ready, from, end]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const step = (delta: number) => {
     const el = video.current;
     if (!el) return;
     el.pause();
-    const first = Math.floor(from * REF_FPS + 1e-3);
-    const limit = end ?? (Number.isFinite(el.duration) ? el.duration : 0);
-    const last = Math.max(first, Math.ceil(limit * REF_FPS) - 1);
+    const { first, last } = loopFrames(from, end, el.duration);
     let next = Math.floor(el.currentTime * REF_FPS + 1e-3) + delta;
     if (next > last) next = first;
     if (next < first) next = last;
@@ -105,10 +142,11 @@ export function VideoLoop({ src, start, end }: { src: string; start: number | nu
   };
   const toggle = () => {
     const el = video.current;
-    if (!el) return;
+    if (!el || synced) return;
     if (el.paused) void el.play().catch(() => undefined); else el.pause();
   };
   const onKey = (event: KeyboardEvent) => {
+    if (synced) return;
     const key = event.key;
     if (key === ',' || key === 'ArrowLeft') step(-1);
     else if (key === '.' || key === 'ArrowRight') step(1);
@@ -118,17 +156,35 @@ export function VideoLoop({ src, start, end }: { src: string; start: number | nu
     event.stopPropagation();
   };
 
-  return <div className="ref-video" tabIndex={0} onKeyDown={onKey}>
-    <video ref={video} src={src} muted autoPlay playsInline preload="auto" onClick={toggle} />
-    <div className="ref-video-speed">{[0.25, 0.5, 1].map((value) =>
+  return <div className={`ref-video${synced ? ' synced' : ''}`} tabIndex={synced ? -1 : 0} onKeyDown={onKey}>
+    <video ref={video} src={src} muted autoPlay={!synced} playsInline preload="auto" onClick={toggle} />
+    {!synced && <div className="ref-video-speed">{[0.25, 0.5, 1].map((value) =>
       <button key={value} className={`btn sm${rate === value ? ' active' : ''}`} onClick={() => setRate(value)}>{value}x</button>)}
-    </div>
+    </div>}
     <div className="ref-video-bar">
-      <button className="btn sm" title="이전 프레임 (, 또는 ←)" aria-label="이전 프레임" onClick={() => step(-1)}>◀︎ 1f</button>
-      <button className="btn sm" title="재생/정지 (Space)" aria-label={paused ? '재생' : '정지'} onClick={toggle}>{paused ? '▶︎' : '❚❚'}</button>
-      <button className="btn sm" title="다음 프레임 (. 또는 →)" aria-label="다음 프레임" onClick={() => step(1)}>1f ▶︎</button>
+      {synced ? <span title="메인 영상의 재생·프레임 이동을 그대로 따라갑니다">메인 재생에 맞춤</span> : <>
+        <button className="btn sm" title="이전 프레임 (, 또는 ←)" aria-label="이전 프레임" onClick={() => step(-1)}>◀︎ 1f</button>
+        <button className="btn sm" title="재생/정지 (Space)" aria-label={paused ? '재생' : '정지'} onClick={toggle}>{paused ? '▶︎' : '❚❚'}</button>
+        <button className="btn sm" title="다음 프레임 (. 또는 →)" aria-label="다음 프레임" onClick={() => step(1)}>1f ▶︎</button>
+      </>}
       <span className="spacer" />
       <span className="mono">F {frame + 1}</span>
+    </div>
+  </div>;
+}
+
+/** A reference filling one split-screen pane, with the pane's own controls in the top-left label. */
+export function RefPane({ item, token, label, sync, style }: { item: Reference; token: string | null; label: ReactNode; sync: RefSync | null; style?: CSSProperties }) {
+  return <div className="viewport ref-pane" style={style}>
+    <div className="viewport-label">{label}</div>
+    <div className="ref-pane-body">
+      {item.kind === 'youtube' && <YouTubeLoop videoId={item.url} start={item.start} end={item.end} />}
+      {item.kind === 'image' && <img src={withShare(item.url, token)} alt={item.title} />}
+      {item.kind === 'video' && <VideoLoop src={withShare(item.url, token)} start={item.start} end={item.end} sync={sync} />}
+      {item.kind === 'link' && (item.embeddable
+        ? <iframe src={item.url} title={item.title} sandbox="allow-scripts allow-same-origin allow-popups" />
+        : <div className="empty"><span>이 페이지는 다른 사이트 안에 표시하는 것을 막고 있습니다.</span>
+          <a className="btn sm" href={item.url} target="_blank" rel="noreferrer"><External size={13} />새 탭에서 열기</a></div>)}
     </div>
   </div>;
 }
