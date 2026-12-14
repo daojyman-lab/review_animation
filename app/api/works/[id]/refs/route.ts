@@ -10,6 +10,8 @@ export const POST = handler<{ id: string }>(async (request, { id }) => {
   const form = await request.formData();
   const motionId = String(form.get('motionId') ?? '') || null;
   if (motionId && !get('SELECT 1 FROM segments s JOIN versions v ON v.id = s.version_id WHERE v.work_id = ? AND s.motion_id = ?', id, motionId)) fail(400, '구간을 찾을 수 없습니다.');
+  const versionId = String(form.get('versionId') ?? '') || null;
+  if (versionId && !get('SELECT 1 FROM versions WHERE id = ? AND work_id = ?', versionId, id)) fail(400, '버전을 찾을 수 없습니다.');
   const refId = newId('r_');
   const file = form.get('file');
   let kind: 'youtube' | 'image' | 'video' | 'link';
@@ -51,7 +53,7 @@ export const POST = handler<{ id: string }>(async (request, { id }) => {
     title ||= kind === 'youtube' ? '유튜브 레퍼런스' : new URL(url).hostname;
   }
   const embeddable = kind === 'link' ? await canEmbed(url) : true;
-  run('INSERT INTO refs (id, work_id, motion_id, kind, title, url, start_sec, end_sec, embeddable, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-    refId, id, motionId, kind, title, url, start, end, embeddable ? 1 : 0, now());
+  run('INSERT INTO refs (id, work_id, motion_id, version_id, kind, title, url, start_sec, end_sec, embeddable, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    refId, id, motionId, versionId, kind, title, url, start, end, embeddable ? 1 : 0, now());
   return { id: refId };
 });

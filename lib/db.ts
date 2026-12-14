@@ -196,6 +196,8 @@ function migrate(database: DatabaseSync) {
   if (!feedback.has('source')) database.exec('ALTER TABLE feedback ADD COLUMN source TEXT');
   // Imported sketch picture: JSON { file, x, y, w, h } with position/size normalized to the frame.
   if (!feedback.has('image')) database.exec('ALTER TABLE feedback ADD COLUMN image TEXT');
+  // Reference tied to one version; NULL = shared by every version (공통).
+  if (!columns('refs').has('version_id')) database.exec('ALTER TABLE refs ADD COLUMN version_id TEXT');
 }
 
 export function id(prefix = ''): string {

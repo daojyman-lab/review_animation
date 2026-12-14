@@ -89,6 +89,8 @@ export type Feedback = {
 export type Reference = {
   id: string;
   motionId: string | null;
+  /** Version this reference belongs to; null = shared by all versions (공통). */
+  versionId: string | null;
   kind: 'youtube' | 'image' | 'video' | 'link';
   title: string;
   url: string;

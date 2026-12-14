@@ -171,6 +171,8 @@ function parseTime(value: string): number | null {
 type PanelProps = {
   references: Reference[];
   segments: Segment[];
+  versions: { id: string; number: number }[];
+  currentVersionId: string | null;
   selectedMotion: string | null;
   canEdit: boolean;
   token: string | null;
@@ -178,26 +180,44 @@ type PanelProps = {
   onToggleHidden: (id: string) => void;
   onAdd: (form: FormData) => Promise<boolean>;
   onDelete: (item: Reference) => void;
+  onMoveVersion: (item: Reference, versionId: string | null) => void;
 };
 
-export function ReferencesPanel({ references, segments, selectedMotion, canEdit, token, hidden, onToggleHidden, onAdd, onDelete }: PanelProps) {
+type RefFilter = 'current' | 'common' | 'byVersion';
+
+export function ReferencesPanel({ references, segments, versions, currentVersionId, selectedMotion, canEdit, token, hidden, onToggleHidden, onAdd, onDelete, onMoveVersion }: PanelProps) {
   const [mode, setMode] = useState<'url' | 'image' | 'video'>('url');
   const [url, setUrl] = useState('');
   const [title, setTitle] = useState('');
   const [start, setStart] = useState('');
   const [end, setEnd] = useState('');
   const [scope, setScope] = useState<string>('');
+  const [versionScope, setVersionScope] = useState<string>('');
+  const [filter, setFilter] = useState<RefFilter>('current');
   const [busy, setBusy] = useState(false);
   const file = useRef<HTMLInputElement>(null);
   const segmentName = (motionId: string | null) => motionId ? segments.find((segment) => segment.motionId === motionId || segment.mergedFrom.includes(motionId))?.name ?? '이전 구간' : '작업 전체';
   const isYoutube = /youtu\.?be/.test(url);
   useEffect(() => { setScope(selectedMotion ?? ''); }, [selectedMotion]);
 
-  const groups = [
-    { label: '선택한 구간', items: selectedMotion ? references.filter((item) => item.motionId === selectedMotion) : [] },
-    { label: '작업 전체', items: references.filter((item) => !item.motionId) },
-    { label: '다른 구간', items: references.filter((item) => item.motionId && item.motionId !== selectedMotion) },
+  const current = versions.find((v) => v.id === currentVersionId) ?? null;
+  const versionName = (versionId: string | null) => versionId ? `V${versions.find((v) => v.id === versionId)?.number ?? '?'}` : '공통';
+  const commonCount = references.filter((item) => !item.versionId).length;
+  const currentCount = references.filter((item) => !item.versionId || item.versionId === currentVersionId).length;
+
+  const bySegment = (items: Reference[]) => [
+    { key: 'sel', label: '선택한 구간', items: selectedMotion ? items.filter((item) => item.motionId === selectedMotion) : [] },
+    { key: 'work', label: '작업 전체', items: items.filter((item) => !item.motionId) },
+    { key: 'other', label: '다른 구간', items: items.filter((item) => item.motionId && item.motionId !== selectedMotion) },
   ];
+  const groups = filter === 'current'
+    ? bySegment(references.filter((item) => !item.versionId || item.versionId === currentVersionId))
+    : filter === 'common'
+      ? bySegment(references.filter((item) => !item.versionId))
+      : [
+        { key: 'common', label: '공통 (모든 버전)', items: references.filter((item) => !item.versionId) },
+        ...[...versions].reverse().map((v) => ({ key: v.id, label: `V${v.number}${v.id === currentVersionId ? ' (지금 보는 버전)' : ''}`, items: references.filter((item) => item.versionId === v.id) })),
+      ];
 
   async function submit() {
     const form = new FormData();
@@ -214,6 +234,7 @@ export function ReferencesPanel({ references, segments, selectedMotion, canEdit,
     }
     form.set('title', title);
     form.set('motionId', scope);
+    form.set('versionId', versionScope);
     setBusy(true);
     const ok = await onAdd(form);
     setBusy(false);
@@ -241,6 +262,10 @@ export function ReferencesPanel({ references, segments, selectedMotion, canEdit,
       </> : <input key="image" ref={file} type="file" accept="image/png,image/jpeg,image/gif,image/webp" className="input sm" style={{ paddingTop: 3 }} />}
       <input className="input sm" placeholder="제목 (선택)" value={title} onChange={(event) => setTitle(event.target.value)} />
       <div className="row">
+        <select className="select sm" value={versionScope} onChange={(event) => setVersionScope(event.target.value)} title="어느 버전의 레퍼런스인지">
+          <option value="">공통 (모든 버전)</option>
+          {[...versions].reverse().map((v) => <option key={v.id} value={v.id}>V{v.number}{v.id === currentVersionId ? ' (지금 버전)' : ''}</option>)}
+        </select>
         <select className="select sm" value={scope} onChange={(event) => setScope(event.target.value)}>
           <option value="">작업 전체에 등록</option>
           {segments.map((segment) => <option key={segment.motionId} value={segment.motionId}>구간 · {segment.name}</option>)}
@@ -248,14 +273,27 @@ export function ReferencesPanel({ references, segments, selectedMotion, canEdit,
         <button className="btn primary sm" disabled={busy || (mode === 'url' && !url.trim())} onClick={() => void submit()}>추가</button>
       </div>
     </div>}
-    {groups.map((group) => group.items.length > 0 && <div className="side-section" key={group.label}>
+    {references.length > 0 && <div className="side-section" style={{ paddingBottom: 0 }}>
+      <div className="tabs" role="tablist" aria-label="레퍼런스 보기">
+        <button aria-selected={filter === 'current'} onClick={() => setFilter('current')} title="지금 보는 버전 레퍼런스 + 공통 레퍼런스">{current ? `V${current.number}` : '현재 버전'} <span className="muted">{currentCount}</span></button>
+        <button aria-selected={filter === 'common'} onClick={() => setFilter('common')} title="모든 버전에 쓰는 공통 레퍼런스만">공통 <span className="muted">{commonCount}</span></button>
+        <button aria-selected={filter === 'byVersion'} onClick={() => setFilter('byVersion')} title="모든 레퍼런스를 버전별로 나눠 보기">버전별 <span className="muted">{references.length}</span></button>
+      </div>
+    </div>}
+    {references.length > 0 && groups.every((group) => group.items.length === 0) && <div className="side-section"><span className="hint">{filter === 'common' ? '공통 레퍼런스가 없습니다.' : '이 버전에 해당하는 레퍼런스가 없습니다.'}</span></div>}
+    {groups.map((group) => group.items.length > 0 && <div className="side-section" key={group.key}>
       <h4>{group.label}</h4>
       {group.items.map((item) => <div key={item.id} className="ref-list-item">
         <span className="ref-icon">{item.kind === 'image' ? <img src={withShare(item.url, token)} alt="" /> : item.kind === 'youtube' ? <Youtube size={16} /> : item.kind === 'video' ? <Film size={16} /> : <Globe size={16} />}</span>
         <div style={{ minWidth: 0, flex: 1 }}>
           <div style={{ fontSize: 13, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.title}</div>
-          <div className="hint">{segmentName(item.motionId)}{item.kind === 'youtube' || item.kind === 'video' ? ` · ${fmt(item.start ?? 0)}–${fmt(item.end)} 반복` : ''}</div>
+          <div className="hint">{filter !== 'byVersion' && <span className={`ref-ver${item.versionId ? '' : ' common'}`}>{versionName(item.versionId)}</span>}{segmentName(item.motionId)}{item.kind === 'youtube' || item.kind === 'video' ? ` · ${fmt(item.start ?? 0)}–${fmt(item.end)} 반복` : ''}</div>
         </div>
+        {canEdit && <select className="select sm ref-ver-select" value={item.versionId ?? ''} title="버전 분류 바꾸기" aria-label="버전 분류"
+          onChange={(event) => onMoveVersion(item, event.target.value || null)}>
+          <option value="">공통</option>
+          {[...versions].reverse().map((v) => <option key={v.id} value={v.id}>V{v.number}</option>)}
+        </select>}
         <button className={`btn sm${hidden.has(item.id) ? '' : ' active'}`} onClick={() => onToggleHidden(item.id)} title="옆 패널에 띄우기">{hidden.has(item.id) ? '띄우기' : '표시 중'}</button>
         {canEdit && <button className="btn ghost icon sm" title="삭제" onClick={() => { if (confirm('레퍼런스를 삭제할까요?')) onDelete(item); }}><Trash size={13} /></button>}
       </div>)}

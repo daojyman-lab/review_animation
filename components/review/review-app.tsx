@@ -537,7 +537,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
 
   // ----- references -----
   const references = data?.references ?? [];
-  const relevantRef = (item: Reference) => !item.motionId || item.motionId === selectedMotion || (selectedSegment?.mergedFrom.includes(item.motionId) ?? false);
+  const relevantRef = (item: Reference) => (!item.versionId || item.versionId === version?.id) && (!item.motionId || item.motionId === selectedMotion || (selectedSegment?.mergedFrom.includes(item.motionId) ?? false));
   const visibleRefs = references.filter((item) => refShown.has(item.id) || (relevantRef(item) && !refHidden.has(item.id)));
   const toggleRef = (id: string) => {
     const visible = visibleRefs.some((item) => item.id === id);
@@ -551,6 +551,12 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
     setDockOpen(true);
     await load(); live.notifyChanged();
     return true;
+  }
+  async function moveReferenceVersion(item: Reference, targetVersionId: string | null) {
+    const target = targetVersionId ? `V${data?.versions.find((v) => v.id === targetVersionId)?.number ?? '?'}` : '공통';
+    const ok = await act(() => api(`/api/refs/${item.id}`, { method: 'PATCH', json: { versionId: targetVersionId } }), `'${item.title}'을(를) ${target} 레퍼런스로 옮겼습니다.`);
+    if (ok === undefined) return;
+    await load(); live.notifyChanged();
   }
   async function deleteReference(item: Reference) {
     await act(() => api(`/api/refs/${item.id}`, { method: 'DELETE' }));
@@ -891,7 +897,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
         </div>
         {dockOpen && visibleRefs.length > 0 ? <div className="ref-dock">
           {visibleRefs.map((item) => <RefCard key={item.id} item={item} token={shareToken} onClose={() => toggleRef(item.id)}
-            scopeLabel={item.motionId ? `구간 · ${segments.find((s) => s.motionId === item.motionId || s.mergedFrom.includes(item.motionId!))?.name ?? '이전 구간'}` : '작업 전체'} />)}
+            scopeLabel={`${item.versionId ? `V${data.versions.find((v) => v.id === item.versionId)?.number ?? '?'}` : '공통'} · ` + (item.motionId ? `구간 · ${segments.find((s) => s.motionId === item.motionId || s.mergedFrom.includes(item.motionId!))?.name ?? '이전 구간'}` : '작업 전체')} />)}
         </div> : <div />}
         <aside className="side">
           <div className="side-tabs" role="tablist">
@@ -913,8 +919,8 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
             onStartEdit={(layer) => { setDrawing(false); setPathEdit({ id: layer.id, points: layer.points }); }} onCancelEdit={() => setPathEdit(null)} onSaveEdit={() => void savePathEdit()}
             onDeleteKey={deleteKeyHere} onCreate={(name) => void createLayer(name)} onImport={() => setDialog('maxImport')}
             onUpdate={(layer, patch) => void updateLayer(layer.id, patch)} onDelete={(layer) => void deleteLayer(layer.id)} saving={savingPath} />}
-          {tab === 'refs' && <ReferencesPanel references={references} segments={segments} selectedMotion={selectedMotion} canEdit={perms.member} token={shareToken}
-            hidden={new Set(references.filter((item) => !visibleRefs.includes(item)).map((item) => item.id))} onToggleHidden={toggleRef} onAdd={addReference} onDelete={deleteReference} />}
+          {tab === 'refs' && <ReferencesPanel references={references} segments={segments} versions={data.versions} currentVersionId={version?.id ?? null} selectedMotion={selectedMotion} canEdit={perms.member} token={shareToken}
+            hidden={new Set(references.filter((item) => !visibleRefs.includes(item)).map((item) => item.id))} onToggleHidden={toggleRef} onAdd={addReference} onDelete={deleteReference} onMoveVersion={(item, target) => void moveReferenceVersion(item, target)} />}
         </aside>
       </div>
     </div>
