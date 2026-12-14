@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Feedback, Segment, Version, WorkPayload } from '@/lib/types';
 import { timeAgo } from '../api';
 import { Avatar } from '../ui';
@@ -29,10 +29,15 @@ type Props = {
   onReassign: (item: Feedback, motionId: string) => void;
   composerRef: React.RefObject<HTMLTextAreaElement | null>;
   canReassign: boolean;
+  /** Follow the playhead: highlight and scroll to feedback on the current frame. */
+  follow: boolean;
+  onFollowChange: (value: boolean) => void;
+  followIds: string[];
+  playing: boolean;
 };
 
 export function FeedbackPanel({ data, version, frame, selectedMotion, activeId, onOpen, pendingStrokes, onClearStrokes, onToggleDraw, drawing, onSubmit,
-  onToggleDone, onDelete, onReassign, composerRef, canReassign }: Props) {
+  onToggleDone, onDelete, onReassign, composerRef, canReassign, follow, onFollowChange, followIds, playing }: Props) {
   const [filter, setFilter] = useState<Filter>('all');
   const [onlyMotion, setOnlyMotion] = useState(false);
   const [text, setText] = useState('');
@@ -66,6 +71,23 @@ export function FeedbackPanel({ data, version, frame, selectedMotion, activeId, 
   const visibleCarried = carried.filter(pass);
   const openCount = own.filter((item) => !item.done).length + carried.filter((item) => !item.done).length;
 
+  // Which notes are "here". While playing, a frame's notes stay lit until the next noted frame so they can be read.
+  const [lit, setLit] = useState<string[]>([]);
+  const followKey = followIds.join(',');
+  useEffect(() => {
+    if (followIds.length) setLit(followIds);
+    else if (!playing) setLit([]);
+  }, [followKey, playing]);
+  const scroller = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const box = scroller.current;
+    if (!box || !followIds.length) return;
+    // Don't yank the list away from a reply being typed.
+    if (box.contains(document.activeElement) && document.activeElement !== box) return;
+    const target = box.querySelector<HTMLElement>(`[data-fb="${CSS.escape(followIds[0])}"]`);
+    target?.scrollIntoView({ block: 'nearest', behavior: playing ? 'auto' : 'smooth' });
+  }, [followKey]);
+
   async function submit() {
     if (busy) return;
     if (!text.trim() && (effectiveScope === 'version' || pendingStrokes === 0)) return;
@@ -81,8 +103,10 @@ export function FeedbackPanel({ data, version, frame, selectedMotion, activeId, 
         {value === 'all' ? '전체' : value === 'open' ? `미해결 ${openCount}` : '완료'}</button>)}
       <span className="spacer" />
       {selectedMotion && <button className="chip" aria-pressed={onlyMotion} onClick={() => setOnlyMotion(!onlyMotion)}>선택 구간만</button>}
+      <button className="chip" aria-pressed={follow} onClick={() => onFollowChange(!follow)}
+        title="켜 두면 피드백이 있는 프레임에 오면 피드백 탭으로 넘어가 해당 피드백을 보여줍니다">현재 프레임 따라가기</button>
     </div>
-    <div className="side-scroll">
+    <div className="side-scroll" ref={scroller}>
       {visibleGeneral.length > 0 && <div className="side-section general-section">
         <h4>{versionName(version.id)} 전체 피드백 <span className="n">{visibleGeneral.length}</span></h4>
         {visibleGeneral.map((item) => <Item key={item.id} item={item} data={data} active={activeId === item.id} onOpen={onOpen}
@@ -101,7 +125,7 @@ export function FeedbackPanel({ data, version, frame, selectedMotion, activeId, 
           <h3>{own.length > general.length ? '조건에 맞는 피드백이 없습니다' : '아직 프레임 피드백이 없습니다'}</h3>
           {own.length === general.length && data.permissions.canComment && <span>프레임을 고르고 아래에 코멘트를 남기거나 <span className="kbd">D</span> 로 스케치하세요.</span>}
         </div>}
-        {visibleOwn.map((item) => <Item key={item.id} item={item} data={data} active={activeId === item.id} onOpen={onOpen}
+        {visibleOwn.map((item) => <Item key={item.id} item={item} data={data} active={activeId === item.id} here={lit.includes(item.id)} onOpen={onOpen}
           motionLabel={item.frame === null ? motionName(item.motionId) : null}
           onToggleDone={onToggleDone} onDelete={onDelete} onReply={(parentId, value) => onSubmit({ text: value, scope: 'frame', parentId })} />)}
       </div>
@@ -139,8 +163,8 @@ export function FeedbackPanel({ data, version, frame, selectedMotion, activeId, 
   </>;
 }
 
-function Item({ item, data, active, onOpen, carried, originLabel, motionLabel, onToggleDone, onDelete, onReply, reassign }: {
-  item: Feedback; data: WorkPayload; active: boolean; onOpen: (item: Feedback) => void; carried?: boolean; originLabel?: string; motionLabel?: string | null;
+function Item({ item, data, active, here, onOpen, carried, originLabel, motionLabel, onToggleDone, onDelete, onReply, reassign }: {
+  item: Feedback; data: WorkPayload; active: boolean; here?: boolean; onOpen: (item: Feedback) => void; carried?: boolean; originLabel?: string; motionLabel?: string | null;
   reassign?: { segments: Segment[]; onPick: (motionId: string) => void };
   onToggleDone: (item: Feedback) => void; onDelete: (item: Feedback) => void; onReply: (parentId: string, text: string) => Promise<boolean>;
 }) {
@@ -149,7 +173,7 @@ function Item({ item, data, active, onOpen, carried, originLabel, motionLabel, o
   const [value, setValue] = useState('');
   const input = useRef<HTMLInputElement>(null);
   const canDelete = data.permissions.member && (item.mine || data.permissions.admin);
-  return <div className={`fb${active ? ' active' : ''}${item.done ? ' done' : ''}`} onClick={() => onOpen(item)}>
+  return <div data-fb={item.id} className={`fb${active ? ' active' : ''}${here ? ' here' : ''}${item.done ? ' done' : ''}`} onClick={() => onOpen(item)}>
     <div className="fb-head">
       {data.permissions.member
         ? <button className={`check-btn${item.done ? ' on' : ''}`} title={item.done ? '미해결로 되돌리기' : '완료 처리'} onClick={(event) => { event.stopPropagation(); onToggleDone(item); }}><Check size={12} /></button>
