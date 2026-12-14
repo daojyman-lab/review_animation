@@ -126,9 +126,9 @@ export function FeedbackPanel({ data, version, frame, selectedMotion, activeId, 
       {selectedMotion && <button className="chip" aria-pressed={onlyMotion} onClick={() => setOnlyMotion(!onlyMotion)}>선택 구간만</button>}
       {(earlierCount > 0 || !showEarlier) && <button className="chip" aria-pressed={showEarlier} onClick={() => onShowEarlierChange(!showEarlier)}
         title={showEarlier ? '이전 버전에서 이어진 피드백을 숨기고 이 버전 피드백만 봅니다' : '이전 버전에서 이어진 피드백을 다시 보여줍니다'}>
-        이전 버전 피드백{earlierCount > 0 && ` ${earlierCount}`}</button>}
+        이전 버전<span className="filter-extra"> 피드백</span>{earlierCount > 0 && ` ${earlierCount}`}</button>}
       <button className="chip" aria-pressed={follow} onClick={() => onFollowChange(!follow)}
-        title="켜 두면 피드백이 있는 프레임에 오면 피드백 탭으로 넘어가 해당 피드백을 보여줍니다">현재 프레임 따라가기</button>
+        title="켜 두면 피드백이 있는 프레임에 오면 피드백 탭으로 넘어가 해당 피드백을 보여줍니다"><span className="filter-extra">현재 프레임 </span>따라가기</button>
     </div>
     <div className="side-scroll" ref={scroller}>
       {visibleGeneral.length > 0 && <div className="side-section general-section">
@@ -145,7 +145,7 @@ export function FeedbackPanel({ data, version, frame, selectedMotion, activeId, 
         <h4>{versionName(version.id)} {general.length ? '프레임 · 구간 피드백' : '피드백'} <span className="n">{visibleOwn.length}</span></h4>
         {visibleOwn.length === 0 && <div className="empty" style={{ padding: '28px 8px' }}>
           <h3>{own.length > general.length ? '조건에 맞는 피드백이 없습니다' : '아직 프레임 피드백이 없습니다'}</h3>
-          {own.length === general.length && data.permissions.canComment && <span>프레임을 고르고 아래에 코멘트를 남기거나 <span className="kbd">D</span> 로 스케치하세요.</span>}
+          {own.length === general.length && data.permissions.canComment && <span>프레임을 고른 뒤 코멘트를 남기거나 스케치하세요.</span>}
         </div>}
         {visibleOwn.map((item) => <Item key={item.id} item={item} data={data} active={activeId === item.id} here={item.endFrame != null ? followIds.includes(item.id) : lit.includes(item.id)} {...actions}
           motionLabel={item.frame === null ? motionName(item.motionId) : null} />)}
@@ -178,10 +178,10 @@ export function FeedbackPanel({ data, version, frame, selectedMotion, activeId, 
           onClick={() => range && setRangeText(Math.min(range.start, frame) + '~' + Math.max(range.start, frame))}>현재까지</button>
         <span className="hint">{range ? (range.end - range.start + 1) + '프레임' : bounds.start + '~' + bounds.end + 'f 안에서 입력'}</span>
       </div>}
-      <textarea ref={composerRef} className="textarea" placeholder={effectiveScope === 'range' ? '선택한 프레임 범위에 코멘트 남기기…' : effectiveScope === 'version' ? `프레임 지정 없이 ${versionName(version.id)} 전체에 대한 코멘트…` : effectiveScope === 'frame' ? `${frame}f에 코멘트 남기기…` : `${segmentHere?.name} 구간 전체에 대한 코멘트…`}
+      <textarea ref={composerRef} className="textarea" rows={2} aria-label="피드백 내용" placeholder={effectiveScope === 'range' ? '선택한 프레임 범위에 코멘트 남기기…' : effectiveScope === 'version' ? `프레임 지정 없이 ${versionName(version.id)} 전체에 대한 코멘트…` : effectiveScope === 'frame' ? `${frame}f에 코멘트 남기기…` : `${segmentHere?.name} 구간 전체에 대한 코멘트…`}
         value={text} onChange={(event) => setText(event.target.value)}
         onKeyDown={(event) => { if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void submit(); } if (event.key === 'Escape') event.currentTarget.blur(); }} />
-      <div className="row"><span className="hint">Ctrl+Enter로 등록</span><span className="spacer" />
+      <div className="row composer-submit"><span className="hint">Ctrl+Enter로 등록</span><span className="spacer" />
         <button className="btn primary sm" disabled={busy || !text.trim() || (effectiveScope === 'range' && !range)} onClick={() => void submit()}>등록</button></div>
     </div>}
   </>;

@@ -4,6 +4,9 @@ type P = SVGProps<SVGSVGElement> & { size?: number };
 const base = (size = 16): SVGProps<SVGSVGElement> => ({ width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
   strokeWidth: 2, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true });
 
+export const Expand = ({ size, ...p }: P) => <svg {...base(size)} {...p}><path d="M9 4H4v5m11-5h5v5M4 15v5h5m6 0h5v-5" /></svg>;
+export const Collapse = ({ size, ...p }: P) => <svg {...base(size)} {...p}><path d="M4 9h5V4m6 0v5h5M4 15h5v5m6 0v-5h5" /></svg>;
+export const Audio = ({ size, muted, ...p }: P & { muted: boolean }) => <svg {...base(size)} {...p}><path d="M11 4 5 9H2v6h3l6 5z" /><path d={muted ? 'm16 9 6 6m0-6-6 6' : 'M15 8q4 4 0 8M18 5q7 7 0 14'} /></svg>;
 export const Play = ({ size, ...p }: P) => <svg {...base(size)} {...p}><path d="M7 4.5v15l12-7.5z" fill="currentColor" stroke="none" /></svg>;
 export const Pause = ({ size, ...p }: P) => <svg {...base(size)} {...p}><rect x="6" y="4.5" width="4" height="15" rx="1" fill="currentColor" stroke="none" /><rect x="14" y="4.5" width="4" height="15" rx="1" fill="currentColor" stroke="none" /></svg>;
 export const StepBack = ({ size, ...p }: P) => <svg {...base(size)} {...p}><path d="M18 5v14l-9-7z" fill="currentColor" stroke="none" /><path d="M6 5v14" /></svg>;

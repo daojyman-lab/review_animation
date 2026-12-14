@@ -11,6 +11,8 @@ import { Timeline, type Marker } from './timeline';
 import { Viewport } from './viewport';
 import { alignedFrame, fitRange, limitFrame, referenceBounds, type CompareCuts, type CompareTrack, type FrameRange } from './compare-ranges';
 import { CompareRangesPanel } from './compare-ranges-panel';
+import { ReferenceMonitor } from './reference-monitor';
+import { clipSeconds } from './reference-playback';
 import { CameraPicker } from './camera-picker';
 import { useFrameSketches } from './use-frame-sketches';
 import { feedbackAt, feedbackRange } from './feedback-range';
@@ -49,12 +51,42 @@ const FEWER: Record<number, LayoutId> = { 1: '1', 2: '2h', 3: '3l' };
 
 export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Props) {
   const toast = useToast();
+  const [compact, setCompact] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const review = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const media = window.matchMedia('(max-width: 1100px)');
+    const update = () => { setCompact(media.matches); setExpanded(false); };
+    update();
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, []);
   const act = useAction();
   const [data, setData] = useState<WorkPayload | null>(null);
+  // The iOS keyboard resizes the visual viewport even when 100dvh stays unchanged.
+  const loaded = !!data;
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    const element = review.current;
+    if (!compact || !viewport || !element) return;
+    const resize = () => {
+      const keyboard = viewport.scale === 1 && window.innerHeight - viewport.height > 100;
+      element.style.setProperty('--review-height', keyboard ? viewport.height + 'px' : '100dvh');
+      element.style.setProperty('--review-top', keyboard ? viewport.offsetTop + 'px' : '0px');
+    };
+    resize();
+    viewport.addEventListener('resize', resize);
+    viewport.addEventListener('scroll', resize);
+    return () => {
+      viewport.removeEventListener('resize', resize);
+      viewport.removeEventListener('scroll', resize);
+    };
+  }, [compact, loaded]);
   const [loadError, setLoadError] = useState('');
   const [versionId, setVersionId] = useState<string | null>(null);
   const [viewId, setViewId] = useState<string | null>(null);
   const [compare, setCompare] = useState<PaneSel | null>(null);
+  const [monitor, setMonitor] = useState<{ item: Reference; slot: number } | null>(null);
   const [dragRefId, setDragRefId] = useState<string | null>(null);
   const [cuts, setCuts] = useState<CompareCuts | null>(null);
   const [durations, setDurations] = useState<Record<string, number>>({});
@@ -394,13 +426,16 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
   function placeReference(index: number, refId: string) {
     setDragRefId(null);
     if (!version || !data?.references.some((item) => item.id === refId)) return;
+    assignPane(index, refId);
+  }
+  function assignPane(index: number, refId: string) {
     if (editSegments) { toast('구간 편집을 저장하거나 취소한 뒤 비교할 수 있습니다.', true); return; }
     userMove();
     const next = { versionId: '', viewId: null, refId, refSync: true };
     if (!split) {
       setCompare(next);
       setExtra([]);
-      setLayout('2h');
+      setLayout(compact && window.matchMedia('(orientation: portrait)').matches ? '2v' : '2h');
     } else if (index === 0) setCompare(next);
     else setExtra((list) => list.map((sel, i) => i === index - 1 ? next : sel));
   }
@@ -719,6 +754,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
   function startEdit() {
     if (!version) return;
     pauseAll();
+    setExpanded(false);
     setEditSegments(version.segments.map((segment) => ({ ...segment, mergedFrom: [...segment.mergedFrom] })));
     setCompare(null);
     setTab('segments');
@@ -749,11 +785,26 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
   }, [dragRefId]);
   const { visibleRefs, dockOpen, setDockOpen, toggleRef } = useReferenceDock(data, version?.id ?? null, selectedSegment);
   const dockRefs = visibleRefs.filter((item) => !paneRefIds.has(item.id));
-  async function addReference(form: FormData) {
-    const ok = await act(() => api(`/api/works/${workId}/refs`, { method: 'POST', body: form }), '레퍼런스를 추가했습니다.');
-    if (ok === undefined) return false;
-    setDockOpen(true);
+  function openMonitor(item: Reference, slot?: number) {
+    pauseAll();
+    const existing = [compare, ...extra].findIndex(p => p?.refId === item.id);
+    setMonitor({ item, slot: slot ?? Math.max(0, existing) });
+  }
+  function importRange(refId: string, range: FrameRange, duration: number, slot: number) {
+    if (editSegments) { toast('구간 편집을 마친 뒤 비교할 수 있습니다.', true); return false; }
+    reportDuration(refId, duration);
+    assignPane(slot, refId);
+    const key = 'BCD'[slot] + ':ref:' + refId;
+    changeCuts({ ...cuts, [key]: range }, mainCut?.start ?? selectedSegment?.start ?? 0);
+    return true;
+  }
+  async function addReference(form: FormData, selection?: { range: FrameRange; duration: number; slot: number }) {
+    if (selection && editSegments) { toast('구간 편집을 마친 뒤 비교할 수 있습니다.', true); return false; }
+    const ok = await act(() => api<{ id: string }>(`/api/works/${workId}/refs`, { method: 'POST', body: form }), '레퍼런스를 추가했습니다.');
+    if (!ok) return false;
+    if (!selection) setDockOpen(true);
     await load(); live.notifyChanged();
+    if (selection) importRange(ok.id, selection.range, selection.duration, selection.slot);
     return true;
   }
   const dockDrag = useDragReorder((dragged, target, after) => void reorderReferences(dragged, target, after), setDragRefId);
@@ -830,7 +881,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
   const keyHandler = useRef<(event: KeyboardEvent) => void>(() => undefined);
   keyHandler.current = (event: KeyboardEvent) => {
     const target = event.target as HTMLElement;
-    if (target.closest('input, textarea, select, [contenteditable="true"]') || dialog) return;
+    if (target.closest('input, textarea, select, [contenteditable="true"]') || dialog || monitor || document.querySelector('.source-monitor, .mobile-actions')) return;
     const key = event.key;
     if (key === ' ' || key === 'k' || key === 'K') { event.preventDefault(); togglePlay(); return; }
     if (key === 'ArrowLeft' || key === ',') { event.preventDefault(); step(event.shiftKey ? -10 : -1); return; }
@@ -934,9 +985,11 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
       setCompare({ versionId: version.id, viewId: version.views.find((item) => item.id !== view.id)?.id ?? null });
     }} />;
   /** Top-left controls of a split pane that shows a reference. */
-  const refPaneLabel = (sel: PaneSel, item: Reference, change: (sel: PaneSel) => void, close: () => void, closeTitle: string) => <>
+  const refPaneLabel = (sel: PaneSel, item: Reference, slot: number, change: (sel: PaneSel) => void, close: () => void, closeTitle: string) => <>
     <PaneVersionSelect versions={data.versions} value={sel} onChange={(next) => { userMove(); change(next); }} />
     <span className="tag pane-ref-title" title={item.title}>{item.title}</span>
+    {(item.kind === 'video' || item.kind === 'youtube') && <button className="btn sm ref-trim" aria-label="비교 영상 구간 선택"
+      onClick={() => openMonitor(item, slot)}>[ ]</button>}
     {mainCut && (item.kind === 'video' || item.kind === 'youtube') ? <span className="tag">구간 동기화</span> : item.kind === 'video' && <button className={`btn sm${sel.refSync !== false ? ' active' : ''}`} style={{ height: 24 }} aria-pressed={sel.refSync !== false}
       onClick={() => { userMove(); change({ ...sel, refSync: sel.refSync === false }); }}
       title="켜면 메인 영상의 재생·프레임 이동을 그대로 따라갑니다. 레퍼런스 반복 구간의 시작이 선택한 동작 구간의 첫 프레임에 맞춰집니다.">
@@ -965,10 +1018,30 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
     : <button className={`btn sm${liveCount ? ' live-invite' : ''}`} onClick={() => startLive()} title="같은 화면을 실시간으로 함께 보며 리뷰합니다" disabled={!live.online}>
       {liveCount ? <><span className="live-dot" />{liveCount}명이 같이 보는 중 · 참여</> : <><I.Users size={13} />같이 보기</>}
     </button>;
+  const versionActions = <>
+    {perms.canUpload && <button className="btn sm" onClick={() => { setMenu(null); setDialog('version'); }}><I.Upload size={13} />새 버전</button>}
+    <span className="spacer" />
+    {liveButton}
+    {version && (version.published
+      ? <div className="rel">
+        <button className="btn sm" disabled={!perms.canSetStatus} onClick={() => setMenu(menu === 'status' ? null : 'status')} style={{ paddingLeft: 4 }}>
+          <StatusPill status={version.status} />{perms.canSetStatus && <I.ChevronDown size={12} />}</button>
+        {menu === 'status' && <div className="menu" style={{ right: 0, top: 36 }}>
+          {(['pending', 'changes_requested', 'approved'] as ReviewStatus[]).map((status) => <button key={status} onClick={() => void setStatus(status)}><StatusPill status={status} />{status === version.status && <><span className="spacer" /><I.Check size={13} /></>}</button>)}
+        </div>}
+      </div>
+      : <StatusPill status={version.status} published={false} />)}
+  </>;
+  const moreItems = version && <>
+        {perms.canUpload && <button onClick={() => { setMenu(null); setDialog('view'); }}><I.Camera size={14} />이 버전에 카메라 시점 추가</button>}
+        {perms.canUpload && <button onClick={() => { setMenu(null); startEdit(); }}><I.Scissors size={14} />동작 구간 편집</button>}
+        {!compact && <button onClick={() => { setMenu(null); setDialog('help'); }}><I.Keyboard size={14} />단축키</button>}
+        {perms.canUpload && <><hr /><button onClick={() => void deleteVersion()} style={{ color: 'var(--danger)' }}><I.Trash size={14} />V{version.number} 삭제</button></>}
+  </>;
   const header = <header className="review-top">
     {back && <Link className="btn ghost icon" href={back.href} title={back.label}><I.ChevronLeft /></Link>}
     {headerExtra}
-    {(perms.member || !headerExtra) && <div className="crumbs" style={{ maxWidth: 360 }}>
+    {(!headerExtra || (perms.member && !compact)) && <div className="crumbs" style={{ maxWidth: 360 }}>
       {perms.member && <><span>{data.project.name}</span>{data.work.folderPath.map((name, index) => <span key={index} className="row" style={{ gap: 6 }}><I.ChevronRight size={12} />{name}</span>)}<I.ChevronRight size={12} /></>}
       <strong>{data.work.name}</strong>
     </div>}
@@ -995,37 +1068,36 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
         {data.versions.length > 1 && <div className="menu-hint">Shift+클릭으로 비교</div>}
       </div>}
     </div>}
-    {!hud && mainCamera}
-    {perms.canUpload && <button className="btn sm" onClick={() => setDialog('version')}><I.Upload size={13} />새 버전</button>}
-    <span className="spacer" />
-    {liveButton}
-    {version && (version.published
-      ? <div className="rel">
-        <button className="btn sm" disabled={!perms.canSetStatus} onClick={() => setMenu(menu === 'status' ? null : 'status')} style={{ paddingLeft: 4 }}>
-          <StatusPill status={version.status} />{perms.canSetStatus && <I.ChevronDown size={12} />}</button>
-        {menu === 'status' && <div className="menu" style={{ right: 0, top: 36 }}>
-          {(['pending', 'changes_requested', 'approved'] as ReviewStatus[]).map((status) => <button key={status} onClick={() => void setStatus(status)}><StatusPill status={status} />{status === version.status && <><span className="spacer" /><I.Check size={13} /></>}</button>)}
-        </div>}
-      </div>
-      : <StatusPill status={version.status} published={false} />)}
+    {(!hud || compact) && mainCamera}
+    {compact ? <>
+      {version && <button className="btn ghost icon" aria-label={expanded ? '패널 열기' : '영상 크게 보기'} aria-pressed={expanded}
+        onClick={() => setExpanded(!expanded)}>{expanded ? <I.Collapse size={19} /> : <I.Expand size={19} />}</button>}
+      <button className="btn ghost icon review-more" onClick={() => setMenu('more')} aria-label="더보기">⋯</button>
+      {(menu === 'more' || menu === 'live' || menu === 'status') && <Modal title={data.work.name} onClose={() => setMenu(null)}>
+        <div className="mobile-actions" onClick={(event) => event.stopPropagation()}>
+          {versionActions}
+          {version && perms.member && moreItems}
+        </div>
+      </Modal>}
+    </> : <>
+      {versionActions}
     {references.length > 0 && <button className={`btn sm${dockOpen ? ' active' : ''}`} onClick={() => setDockOpen(!dockOpen)} title={dockOpen ? "레퍼런스 패널 접기" : "레퍼런스 패널 펼치기"}><I.Image size={13} />레퍼런스 {dockRefs.length}</button>}
     {perms.member && version && <div className="rel">
       <button className="btn ghost icon sm" onClick={() => setMenu(menu === 'more' ? null : 'more')} aria-label="더보기">⋯</button>
-      {menu === 'more' && <div className="menu" style={{ right: 0, top: 36 }}>
-        {perms.canUpload && <button onClick={() => { setMenu(null); setDialog('view'); }}><I.Camera size={14} />이 버전에 카메라 시점 추가</button>}
-        {perms.canUpload && <button onClick={() => { setMenu(null); startEdit(); }}><I.Scissors size={14} />동작 구간 편집</button>}
-        <button onClick={() => { setMenu(null); setDialog('help'); }}><I.Keyboard size={14} />단축키</button>
-        {perms.canUpload && <><hr /><button onClick={() => void deleteVersion()} style={{ color: 'var(--danger)' }}><I.Trash size={14} />V{version.number} 삭제</button></>}
-      </div>}
+      {menu === 'more' && <div className="menu" style={{ right: 0, top: 36 }}>{moreItems}</div>}
     </div>}
     {!perms.member && <button className="btn ghost icon sm" onClick={() => setDialog('help')} title="단축키"><I.Keyboard size={14} /></button>}
+    </>}
   </header>;
 
   const toolbar = <DrawToolbar canDraw={perms.canComment && !!version} drawing={drawing} tool={tool} onTool={chooseTool} color={color} onColor={setColor}
     brush={brush} onBrush={setBrush} opacity={opacity} onOpacity={setOpacity} canUndo={ink.canUndo} canRedo={ink.canRedo}
     onUndo={ink.undo} onRedo={ink.redo} onClear={ink.clear}
     right={version && <>
-      {version && data.versions.length > 1 && <div className="rel" onClick={(event) => event.stopPropagation()}>
+      {compact && perms.canComment && <button className={`btn sm sketch-switch${drawing ? ' active' : ''}`} aria-pressed={drawing}
+        onClick={() => drawing ? setDrawing(false) : chooseTool(tool)}>{drawing ? <I.Check /> : <I.Pen />}{drawing ? '완료' : '스케치'}</button>}
+      {compact && <button className="btn ghost icon mobile-sound" aria-label={muted ? '소리 켜기' : '음소거'} onClick={() => setMuted(!muted)}><I.Audio muted={muted} size={18} /></button>}
+      {!compact && version && data.versions.length > 1 && <div className="rel" onClick={(event) => event.stopPropagation()}>
         {compareVersion && !sameVersionCompare
           ? <button className="btn sm active" onClick={() => { userMove(); setCompare(null); }}><I.Columns size={13} />V{compareVersion.number}과 비교 중<I.X size={12} /></button>
           : <button className="btn sm" onClick={() => setMenu(menu === 'compare' ? null : 'compare')}><I.Columns size={13} />버전 비교</button>}
@@ -1034,16 +1106,16 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
             V{v.number} <span className="spacer" /><StatusPill status={v.status} published={v.published} /></button>)}
         </div>}
       </div>}
-      {split && <button className={`btn sm${mainCut ? ' active' : ''}`} aria-pressed={!!mainCut}
+      {split && <button className={`btn sm cut-toggle${mainCut ? ' active' : ''}`} aria-pressed={!!mainCut}
         title="화면마다 비교할 재생 구간을 블록으로 지정합니다"
         onClick={() => changeCuts(mainCut ? null : {}, mainCut ? frame : tracks[0].range.start)}>
         <I.Scissors size={13} />비교 구간</button>}
-      <button className={`btn sm${hud ? ' active' : ''}`} onClick={() => setHud((value) => !value)} title="HUD 켜기/끄기 (H): 버전·시점 표시, 작업 날짜, 프레임 숫자">HUD</button>
+      <button className={`btn sm hud-toggle${hud ? ' active' : ''}`} onClick={() => setHud((value) => !value)} title="HUD 켜기/끄기 (H): 버전·시점 표시, 작업 날짜, 프레임 숫자">HUD</button>
       <LayoutPicker value={activeLayout.id} onChange={applyLayout} open={menu === 'layout'} onOpen={(open) => setMenu(open ? 'layout' : null)} />
     </>} />;
 
   if (!version || !view) {
-    return <div className="review" style={{ gridTemplateRows: '52px 1fr' }}>
+    return <div ref={review} className="review review-empty" style={{ gridTemplateRows: '52px 1fr' }}>
       {header}
       <div className="empty">
         <I.Film size={36} />
@@ -1054,7 +1126,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
     </div>;
   }
 
-  return <div className="review" onClick={() => menu && setMenu(null)}>
+  return <div ref={review} className={`review${expanded && compact ? ' expanded' : ''}`} onClick={() => menu && setMenu(null)}>
     {header}
     {toolbar}
     <div style={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}>
@@ -1070,7 +1142,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
           <div className={`stage${split ? ' split' : ''}`} style={{ gridTemplateAreas: activeLayout.areas, gridTemplateColumns: activeLayout.cols, gridTemplateRows: activeLayout.rows }}>
             <Viewport style={{ gridArea: 'a' }} src={mediaUrl(view.id)} videoRef={main.ref} scrubRef={main.scrubRef} onLoaded={() => { main.player.seek(limitFrame(main.player.frame, mainCut ?? { start: 0, end: timelineLength - 1 })); }}
               width={view.width} height={view.height} outOfRange={outOfRange}
-              label={hud ? <><span className="tag">V{version.number}</span>{mainCamera}{mainCut ? <span className="tag">A · {mainCut.start}–{mainCut.end}f</span> : selectedSegment && <span className="tag">{selectedSegment.name}</span>}</> : null}
+              label={hud ? <>{!compact && <><span className="tag">V{version.number}</span>{mainCamera}</>}{mainCut ? <span className="tag">A · {mainCut.start}–{mainCut.end}f</span> : selectedSegment && <span className="tag">{selectedSegment.name}</span>}</> : null}
               readout={hud && split ? `${frame}f` : null} date={hud ? <WorkDate version={version} canEdit={perms.canUpload} onSave={saveWorkDate} /> : null}
               drawing={drawing && !outOfRange} shownStrokes={shownStrokes} shownImages={shownImages} color={color} brush={brush} opacity={opacity} tool={tool}
               onStroke={ink.add} paintOverlay={paintMain} onPick={pathEdit ? pickPoint : undefined}
@@ -1110,10 +1182,10 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
                 <button className="btn sm" style={{ height: 24 }} onClick={() => closeExtraPane(pane.index)} title="이 화면 닫기"><I.X size={12} /></button>
               </>} />)}
             {compareRef && <RefPane style={{ gridArea: 'b' }} item={compareRef} token={shareToken} onDuration={reportDuration} sync={syncFor('B', compareRef, comparePane.refSync)}
-              label={refPaneLabel(compare!, compareRef, (sel) => setCompare(sel), () => { userMove(); setCompare(null); }, '비교 닫기')} />}
+              label={refPaneLabel(compare!, compareRef, 0, (sel) => setCompare(sel), () => { userMove(); setCompare(null); }, '비교 닫기')} />}
             {extraRefPanes.map((pane) => <RefPane key={`ref-${pane.index}`} style={{ gridArea: pane.index === 0 ? 'c' : 'd' }} item={pane.ref} token={shareToken}
               onDuration={reportDuration} sync={syncFor(pane.index === 0 ? 'C' : 'D', pane.ref, pane.refSync)}
-              label={refPaneLabel(pane.sel!, pane.ref, (next) => setExtra((list) => list.map((sel, i) => i === pane.index ? next : sel)), () => closeExtraPane(pane.index), '이 화면 닫기')} />)}
+              label={refPaneLabel(pane.sel!, pane.ref, pane.index + 1, (next) => setExtra((list) => list.map((sel, i) => i === pane.index ? next : sel)), () => closeExtraPane(pane.index), '이 화면 닫기')} />)}
             {draggedRef && <ReferenceDropTargets item={draggedRef} panes={activeLayout.panes} onPlace={placeReference} />}
           </div>
           <Timeline frameCount={timelineLength} frame={frame} onSeek={seek} segments={segments} selectedMotion={selectedMotion} onSelectMotion={selectMotion}
@@ -1129,38 +1201,47 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
           {mainCut && <CompareRangesPanel tracks={tracks} frame={frame} change={editCut}
             reset={() => changeCuts({}, fitRange(tracks[0].bounds, selectedSegment).start)} seek={seek} waiting={waitingForDuration} />}
           <div className="transport">
-            <button className="btn ghost icon" onClick={() => seek(main.player.playbackRange().start)} title="처음으로 (Home)"><I.ToStart size={15} /></button>
+            <button className="btn ghost icon jump-end" onClick={() => seek(main.player.playbackRange().start)} title="처음으로 (Home)"><I.ToStart size={15} /></button>
             <button className="btn ghost icon" onClick={() => step(-1)} title="이전 프레임 (←)"><I.StepBack size={15} /></button>
             <button className="play" onClick={togglePlay} title="재생/정지 (Space)">{playing ? <I.Pause size={16} /> : <I.Play size={16} />}</button>
             <button className="btn ghost icon" onClick={() => step(1)} title="다음 프레임 (→)"><I.StepForward size={15} /></button>
-            <button className="btn ghost icon" onClick={() => seek(main.player.playbackRange().end)} title="끝으로 (End)"><I.ToEnd size={15} /></button>
+            <button className="btn ghost icon jump-end" onClick={() => seek(main.player.playbackRange().end)} title="끝으로 (End)"><I.ToEnd size={15} /></button>
             <div className="frame-counter">
-              <input aria-label="프레임" value={frameField ?? String(frame)} onFocus={() => setFrameField(String(frame))} onChange={(event) => setFrameField(event.target.value)}
-                onBlur={() => setFrameField(null)}
-                onKeyDown={(event) => { if (event.key === 'Enter') { const value = Number(frameField); if (Number.isInteger(value)) seek(value); (event.target as HTMLInputElement).blur(); } }} />
+              <input aria-label="프레임" inputMode="numeric" enterKeyHint="go" value={frameField ?? String(frame)} onFocus={() => setFrameField(String(frame))} onChange={(event) => setFrameField(event.target.value)}
+                onBlur={() => {
+                  if (compact && frameField?.trim() && Number.isInteger(Number(frameField))) seek(Number(frameField));
+                  setFrameField(null);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key !== 'Enter') return;
+                  if (!compact && Number.isInteger(Number(frameField))) seek(Number(frameField));
+                  event.currentTarget.blur();
+                }} />
               <small>/ {timelineLength - 1}f</small>
             </div>
             <span className="muted" style={{ fontSize: 12, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
               {hereSegment ? <>{hereSegment.name} <span className="mono">{frame - hereSegment.start + 1}/{hereSegment.end - hereSegment.start + 1}</span></> : '구간 밖'}
             </span>
             <span className="spacer" />
-            {selectedSegment && !mainCut && <button className="btn sm active" onClick={() => selectMotion(null)} title="구간 반복 해제 (Esc)">{selectedSegment.name}만 재생<I.X size={12} /></button>}
+            {selectedSegment && !mainCut && <button className="btn sm active leave-segment" onClick={() => selectMotion(null)} title="구간 반복 해제 (Esc)">{selectedSegment.name}만 재생<I.X size={12} /></button>}
             <button className={`btn icon${loop ? ' active' : ''}`} onClick={() => { userMove(); setLoop(!loop); }} title="반복 재생 (L)" aria-pressed={loop}><I.Loop size={15} /></button>
             <select className="speed" value={main.player.rate} onChange={(event) => { userMove(); const rate = Number(event.target.value); for (const p of [main.player, side.player, third.player, fourth.player]) p.setRate(rate); }} title="재생 속도">
               {SPEEDS.map((value) => <option key={value} value={value}>{value}×</option>)}
             </select>
+            {!compact && <>
             <button className={`btn sm${muted ? '' : ' active'}`} onClick={() => setMuted(!muted)} title="소리">{muted ? '음소거' : '소리 켬'}</button>
             <div className="divider" />
             {perms.canComment && <button className={`btn sm${drawing ? ' active' : ''}`} onClick={() => { if (drawing) setDrawing(false); else chooseTool(tool); }} title="스케치 (D)"><I.Pen size={13} />스케치</button>}
+            </>}
           </div>
         </div>
-        {dockRefs.length === 0 ? <div /> : dockOpen ? <div className="ref-dock">
+        {compact ? null : dockRefs.length === 0 ? <div /> : dockOpen ? <div className="ref-dock">
           <div className="ref-dock-head">
             <I.Image size={13} /><span>레퍼런스 {dockRefs.length}</span>
             <span className="spacer" />
             <button className="btn ghost icon sm" onClick={() => setDockOpen(false)} title="레퍼런스 패널 접기" aria-label="레퍼런스 패널 접기"><I.ChevronRight size={14} /></button>
           </div>
-          {dockRefs.map((item) => <RefCard key={item.id} item={item} token={shareToken} onClose={() => toggleRef(item.id)}
+          {dockRefs.map((item) => <RefCard key={item.id} item={item} token={shareToken} background={split || !!monitor} onClose={() => toggleRef(item.id)}
             dragHandle={dockDrag.handle(item.id)} dropTarget={perms.member ? dockDrag.target(item.id) : undefined}
             scopeLabel={`${item.versionId ? `V${data.versions.find((v) => v.id === item.versionId)?.number ?? '?'}` : '공통'} · ` + (item.motionId ? `구간 · ${segments.find((s) => s.motionId === item.motionId || s.mergedFrom.includes(item.motionId!))?.name ?? '이전 구간'}` : '작업 전체')} />)}
         </div> : <button className="ref-dock-rail" onClick={() => setDockOpen(true)} title="레퍼런스 패널 펼치기" aria-label="레퍼런스 패널 펼치기">
@@ -1188,12 +1269,23 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
             onStartEdit={(layer) => { setDrawing(false); setPathEdit({ id: layer.id, points: layer.points }); }} onCancelEdit={() => setPathEdit(null)} onSaveEdit={() => void savePathEdit()}
             onDeleteKey={deleteKeyHere} onCreate={(name) => void createLayer(name)} onImport={() => setDialog('maxImport')}
             onUpdate={(layer, patch) => void updateLayer(layer.id, patch)} onDelete={(layer) => void deleteLayer(layer.id)} saving={savingPath} />}
-          {tab === 'refs' && <ReferencesPanel references={references} onReferenceDrag={setDragRefId} segments={segments} versions={data.versions} currentVersionId={version?.id ?? null} selectedMotion={selectedMotion} canEdit={perms.member} token={shareToken}
+          {tab === 'refs' && <ReferencesPanel references={references} onReferenceDrag={setDragRefId}
+            onTrim={openMonitor} onPreview={pauseAll} onCompare={compact ? placeReference : undefined} panes={activeLayout.panes} segments={segments} versions={data.versions} currentVersionId={version?.id ?? null} selectedMotion={selectedMotion} canEdit={perms.member} token={shareToken}
             hidden={new Set(references.filter((item) => !visibleRefs.includes(item)).map((item) => item.id))} onToggleHidden={toggleRef} onAdd={addReference} onDelete={deleteReference} onEdit={editReference} onDuplicate={duplicateReference} onReorder={(a, b, after) => void reorderReferences(a, b, after)} />}
         </aside>
       </div>
     </div>
     <MuteSync muted={muted} video={main.player.video} />
+    {monitor && <ReferenceMonitor source={{
+      ...(monitor.item.kind === 'youtube' ? { youtube: monitor.item.url } : { src: withShare(monitor.item.url, shareToken) }),
+      title: monitor.item.title, start: monitor.item.start, end: monitor.item.end,
+    }} initial={cuts?.['BCD'[monitor.slot] + ':ref:' + monitor.item.id]} slot={monitor.slot}
+      slots={Math.max(1, activeLayout.panes - 1)} canSave={perms.member} onClose={() => setMonitor(null)}
+      onImport={async (range, duration, slot, save) => {
+        if (editSegments) { toast('구간 편집을 마친 뒤 비교할 수 있습니다.', true); return false; }
+        if (save && !await editReference(monitor.item, clipSeconds(range, FPS))) return false;
+        return importRange(monitor.item.id, range, duration, slot);
+      }} />}
     {dialog === 'version' && <NewVersionDialog workId={workId} nextNumber={(data.versions.at(-1)?.number ?? 0) + 1}
       previousViews={(data.versions.at(-1)?.views ?? []).filter((item) => !item.primary).map((item) => ({ name: item.name, offset: item.offset }))} onClose={() => setDialog(null)}
       onDone={async (id, failed) => { setDialog(null); setCompare(null); await load(); live.notifyChanged(); setVersionId(id); setTab('segments'); toast(failed.length ? viewUploadFailed(failed) : '초안을 만들었습니다. 구간을 확인하고 공개하세요.'); }} />}

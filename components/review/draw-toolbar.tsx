@@ -51,8 +51,8 @@ export function DrawToolbar({ canDraw, drawing, tool, onTool, color, onColor, br
     setPicking(false);
   }
 
-  return <div className="tool-bar">
-    {canDraw && <>
+  return <div className={`tool-bar${drawing ? ' drawing' : ''}`}>
+    {canDraw && <div className="ink-tools">
       <div className="tool-group" role="toolbar" aria-label="스케치 도구">
         {TOOLS.map((item) => <button key={item.id} className={`tool-btn${drawing && tool === item.id ? ' active' : ''}`} title={item.label} aria-pressed={drawing && tool === item.id}
           onClick={() => onTool(item.id)}>{item.icon}</button>)}
@@ -82,7 +82,7 @@ export function DrawToolbar({ canDraw, drawing, tool, onTool, color, onColor, br
         <button className="tool-btn" onClick={onRedo} disabled={!canRedo} title="다시 실행 (Ctrl+Shift+Z)"><I.Redo size={15} /></button>
         <button className="tool-btn" onClick={onClear} disabled={!canUndo} title="이 프레임에서 내가 그린 스케치 지우기"><I.Eraser size={15} /></button>
       </div>
-    </>}
+    </div>}
     <span className="spacer" />
     {right}
   </div>;

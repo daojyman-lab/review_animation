@@ -42,6 +42,7 @@ export class FramePlayer {
       this.video.removeEventListener('seeked', this.handleSeeked);
       this.video.removeEventListener('loadeddata', this.handleLoaded);
     }
+    if (!video) this.cache.clear();
     this.video = video;
     this.pendingTime = null;
     this.hideScrub();
@@ -63,7 +64,7 @@ export class FramePlayer {
 
   private handleLoaded = () => {
     const video = this.video;
-    if (video?.currentSrc) this.cache.prefetch(video.currentSrc, this.frameCount, video.videoWidth, video.videoHeight);
+    if (video?.currentSrc) this.cache.prefetch(video.currentSrc, this.frameCount, video.videoWidth, video.videoHeight, () => this.playing);
   };
 
   /** A seek finished: jump straight to the newest requested frame, or reveal the real video. */
@@ -279,14 +280,16 @@ export class FrameCache {
     this.progress = 0;
   }
 
-  prefetch(src: string, frameCount: number, videoWidth: number, videoHeight: number) {
+  prefetch(src: string, frameCount: number, videoWidth: number, videoHeight: number, playing: () => boolean) {
     if (!src || src === this.src || typeof document === 'undefined' || !videoWidth) return;
     this.clear();
     this.src = src;
     const token = this.token;
     const aspect = videoHeight / videoWidth;
-    const fit = Math.sqrt(CACHE_BUDGET / 4 / Math.max(1, frameCount) / aspect);
-    const width = Math.round(Math.min(videoWidth, 960, Math.max(320, fit)));
+    const mobile = window.matchMedia('(max-width: 1100px)').matches;
+    const budget = mobile ? CACHE_BUDGET / 6 : CACHE_BUDGET;
+    const fit = Math.sqrt(budget / 4 / Math.max(1, frameCount) / aspect);
+    const width = Math.max(1, Math.floor(Math.min(videoWidth, mobile ? 480 : 960, fit)));
     const height = Math.max(1, Math.round(width * aspect));
     const video = document.createElement('video');
     video.muted = true;
@@ -305,6 +308,10 @@ export class FrameCache {
     void (async () => {
       if (video.readyState < 1 && !(await wait('loadedmetadata'))) return done();
       for (let frame = 0; frame < frameCount; frame++) {
+        // Leave decoder time to the visible videos. Resume the cache at the next missing frame.
+        while (token === this.token && (playing() || document.hidden)) {
+          await new Promise(resolve => setTimeout(resolve, 200));
+        }
         if (token !== this.token) return done();
         video.currentTime = (frame + 0.5) / FPS;
         if (!(await wait('seeked'))) return done();

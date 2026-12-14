@@ -7,30 +7,12 @@ import { alignedFrame, type FrameRange } from './compare-ranges';
 import { withShare } from '../api';
 import { External, Film, Globe, Image as ImageIcon, Pen, Trash, X, Youtube } from '../icons';
 
-declare global {
-  interface Window { YT?: { Player: new (el: HTMLElement, options: object) => YTPlayer }; onYouTubeIframeAPIReady?: () => void }
-}
-type YTPlayer = {
-  getCurrentTime(): number; getDuration(): number; getPlayerState(): number;
-  seekTo(seconds: number, allow: boolean): void; setPlaybackRate(rate: number): void;
-  playVideo(): void; pauseVideo(): void; destroy(): void; mute(): void;
-};
-type ClipOptions = { start: number | null; end: number | null; sync?: RefSync | null; onDuration?: (seconds: number) => void };
+import { loadYouTube, type YTPlayer } from './youtube-player';
+import { clipFrames, clipSeconds, needsResync } from './reference-playback';
+import { ReferenceMonitor } from './reference-monitor';
+import { youtubeId } from '@/lib/youtube';
 
-let apiPromise: Promise<void> | null = null;
-function loadYouTube(): Promise<void> {
-  if (window.YT?.Player) return Promise.resolve();
-  if (!apiPromise) {
-    apiPromise = new Promise((resolve) => {
-      const previous = window.onYouTubeIframeAPIReady;
-      window.onYouTubeIframeAPIReady = () => { previous?.(); resolve(); };
-      const script = document.createElement('script');
-      script.src = 'https://www.youtube.com/iframe_api';
-      document.head.appendChild(script);
-    });
-  }
-  return apiPromise;
-}
+type ClipOptions = { start: number | null; end: number | null; sync?: RefSync | null; onDuration?: (seconds: number) => void };
 
 /** YouTube embed that repeats only the chosen start–end range. */
 export function YouTubeLoop({ videoId, start, end, sync, onDuration }: ClipOptions & { videoId: string }) {
@@ -47,6 +29,7 @@ export function YouTubeLoop({ videoId, start, end, sync, onDuration }: ClipOptio
     let lastRate = 1;
     let lastTarget = -1;
     let wasPlaying = false;
+    let lastSeek = -Infinity;
     const update = () => {
       if (!player || cancelled) return;
       const { sync, onDuration } = latest.current;
@@ -67,7 +50,9 @@ export function YouTubeLoop({ videoId, start, end, sync, onDuration }: ClipOptio
       const seconds = (target + 0.5) / REF_FPS;
       const state = player.getPlayerState();
       if (!running && state !== 2) player.pauseVideo();
-      if (target < lastTarget || (running ? Math.abs(time - seconds) > 0.25 : wasPlaying || target !== lastTarget)) {
+      const now = performance.now();
+      if (target < lastTarget || (running ? state !== 3 && Math.abs(time - seconds) > 0.25 && now - lastSeek > 700 : wasPlaying || target !== lastTarget)) {
+        lastSeek = now;
         player.seekTo(seconds, true);
       }
       if (running && state !== 1 && state !== 3) player.playVideo();
@@ -91,7 +76,7 @@ export function YouTubeLoop({ videoId, start, end, sync, onDuration }: ClipOptio
           onStateChange: (event: { data: number }) => { if (event.data === 0 && !latest.current.sync) { player?.seekTo(from, true); player?.playVideo(); } },
         },
       });
-    });
+    }).catch(() => { if (host.current) host.current.textContent = '유튜브를 불러오지 못했습니다.'; });
     return () => { cancelled = true; clearInterval(timer); player?.destroy(); if (host.current) host.current.innerHTML = ''; };
   }, [videoId, start, end]);
   return <div className="yt" ref={host} />;
@@ -102,9 +87,8 @@ export type RefSync = { frame: number; base: number; playing: boolean; rate: num
 
 /** First and last 30fps frame of a clip's loop range. */
 function loopFrames(from: number, end: number | null, duration: number) {
-  const first = Math.floor(from * REF_FPS + 1e-3);
-  const limit = end ?? (Number.isFinite(duration) ? duration : 0);
-  return { first, last: Math.max(first, Math.ceil(limit * REF_FPS) - 1) };
+  const range = clipFrames(from, end, duration, REF_FPS);
+  return { first: range.start, last: range.end };
 }
 
 /** Reference frame shown for a main-video frame when synced: the loop range repeats from `base`. */
@@ -117,59 +101,81 @@ export function syncedRefFrame(sync: Pick<RefSync, 'frame' | 'base'>, first: num
  * Uploaded reference clip: muted, loops the chosen range, slow-motion speeds and frame-by-frame stepping.
  * With `sync` it stops running on its own and follows the main playhead frame by frame instead.
  */
-export function VideoLoop({ src, start, end, sync = null, onDuration }: ClipOptions & { src: string }) {
+export function VideoLoop({ src, start, end, sync = null, onDuration, background = false }: ClipOptions & { src: string; background?: boolean }) {
   const video = useRef<HTMLVideoElement>(null);
   const [rate, setRate] = useState(1);
   const [paused, setPaused] = useState(false);
+  const lastTarget = useRef<number | null>(null);
+  const lastSeek = useRef(-Infinity);
   const [frame, setFrame] = useState(0);
   const [ready, setReady] = useState(false);
   const [ratio, setRatio] = useState<number>();
   const synced = !!sync;
-  const comparing = !!sync?.range;
+  // A split comparison should not also auto-play every clip in the dock.
+  useEffect(() => {
+    if (background) video.current?.pause();
+  }, [background]);
   const from = start ?? 0;
+  const [duration, setDuration] = useState(0);
+  const range = clipFrames(start, end, duration, REF_FPS);
+  const target = !sync ? frame : sync.range ? alignedFrame(sync.frame, sync.base, sync.range) : syncedRefFrame(sync, range.start, range.end);
   useEffect(() => {
     const el = video.current;
     if (!el) return;
+    lastTarget.current = null;
+    if (synced) {
+      const loaded = () => { setDuration(el.duration); setReady(true); };
+      if (el.readyState >= 1) loaded(); else setReady(false);
+      el.addEventListener('loadedmetadata', loaded);
+      return () => el.removeEventListener('loadedmetadata', loaded);
+    }
     let raf = 0;
     const tick = () => {
-      if (!comparing && end !== null && !el.paused && el.currentTime >= end) el.currentTime = from;
+      if (end !== null && !el.paused && el.currentTime >= end) el.currentTime = from;
       setFrame(Math.floor(el.currentTime * REF_FPS + 1e-3));
       raf = requestAnimationFrame(tick);
     };
-    const onMeta = () => { if (from > 0) el.currentTime = from; setReady(true); };
-    const onEnded = () => { if (comparing) return; el.currentTime = from; if (!synced) void el.play().catch(() => undefined); };
-    const sync = () => setPaused(el.paused);
+    const onMeta = () => { if (from > 0) el.currentTime = from; setFrame(Math.floor(from * REF_FPS + 1e-3)); setReady(true); };
+    const onEnded = () => { el.currentTime = from; void el.play().catch(() => undefined); };
+    const onPlayback = () => {
+      setPaused(el.paused);
+      cancelAnimationFrame(raf);
+      if (!el.paused) raf = requestAnimationFrame(tick);
+    };
+    onPlayback();
     setReady(el.readyState >= 1);
     el.addEventListener('loadedmetadata', onMeta);
     el.addEventListener('ended', onEnded);
-    el.addEventListener('play', sync);
-    el.addEventListener('pause', sync);
-    raf = requestAnimationFrame(tick);
+    el.addEventListener('play', onPlayback);
+    el.addEventListener('pause', onPlayback);
     return () => {
       cancelAnimationFrame(raf);
       el.removeEventListener('loadedmetadata', onMeta); el.removeEventListener('ended', onEnded);
-      el.removeEventListener('play', sync); el.removeEventListener('pause', sync);
+      el.removeEventListener('play', onPlayback); el.removeEventListener('pause', onPlayback);
     };
-  }, [src, from, end, synced, comparing]);
-  useEffect(() => { if (video.current) video.current.playbackRate = sync ? sync.rate : rate; }, [rate, sync?.rate]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [src, from, end, synced]);
+  useEffect(() => { if (video.current) video.current.playbackRate = sync ? sync.rate : rate; }, [rate, sync?.rate, synced, src]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Synced: line the clip up with the main playhead. While playing, only correct drift so playback stays smooth.
   useEffect(() => {
     const el = video.current;
     if (!el || !sync || !ready) return;
-    const { first, last } = loopFrames(from, end, el.duration);
-    const target = sync.range ? alignedFrame(sync.frame, sync.base, sync.range) : syncedRefFrame(sync, first, last);
-    const time = (target + 0.5) / REF_FPS;
-    if (sync.playing && (!sync.range || target < sync.range.end)) {
-      const restart = sync.range && (target === sync.range.start || el.currentTime * REF_FPS >= sync.range.end + 1);
-      if (restart || Math.abs(el.currentTime - time) > (sync.range ? 2 : 4) / REF_FPS) el.currentTime = time;
+    const time = Math.min((target + 0.5) / REF_FPS, el.duration - 0.0001);
+    const previous = lastTarget.current;
+    lastTarget.current = target;
+    if (sync.playing && (sync.range ? target < sync.range.end : range.end > range.start)) {
+      const now = performance.now();
+      if (needsResync(target, previous, el.currentTime * REF_FPS - 0.5, el.seeking, now - lastSeek.current)) {
+        el.currentTime = time;
+        lastSeek.current = now;
+      }
       if (el.paused) void el.play().catch(() => undefined);
     } else {
       if (!el.paused) el.pause();
       if (Math.floor(el.currentTime * REF_FPS + 1e-3) !== target) el.currentTime = time;
-      setFrame(target);
+      lastTarget.current = null;
     }
-  }, [sync?.frame, sync?.base, sync?.playing, sync?.range?.start, sync?.range?.end, ready, from, end]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [target, sync?.playing, sync?.range?.end, synced, ready, src, from, end, range.start, range.end]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const step = (delta: number) => {
     const el = video.current;
@@ -199,7 +205,7 @@ export function VideoLoop({ src, start, end, sync = null, onDuration }: ClipOpti
     event.stopPropagation();
   };
 
-  const clip = <video ref={video} src={src} muted autoPlay={!synced} playsInline preload="auto" onClick={toggle}
+  const clip = <video ref={video} src={src} muted autoPlay={!synced && !background} playsInline preload={background ? 'metadata' : 'auto'} onClick={toggle}
     onLoadedMetadata={(e) => {
       const el = e.currentTarget;
       if (el.videoHeight) setRatio(el.videoWidth / el.videoHeight);
@@ -217,7 +223,7 @@ export function VideoLoop({ src, start, end, sync = null, onDuration }: ClipOpti
         <button className="btn sm" title="다음 프레임 (. 또는 →)" aria-label="다음 프레임" onClick={() => step(1)}>1f ▶︎</button>
       </>}
       <span className="spacer" />
-      <span className="mono">{comparing ? frame + 'f' : 'F ' + (frame + 1)}</span>
+      <span className="mono">{target}f</span>
     </div>
   </div>;
 }
@@ -242,7 +248,7 @@ export function RefPane({ item, token, label, sync, style, onDuration }: {
   </div>;
 }
 
-const fmt = (seconds: number | null) => seconds === null ? '끝' : `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}${seconds % 1 ? `.${Math.round((seconds % 1) * 10)}` : ''}`;
+const fmt = (seconds: number | null) => seconds === null ? '끝' : timeText(seconds);
 
 /** Move `dragged` next to `target` in a list of ids. */
 export function moveId(order: string[], dragged: string, target: string, after: boolean): string[] {
@@ -322,7 +328,7 @@ export function useDragReorder(onMove: (dragged: string, target: string, after: 
   };
 }
 
-export function RefCard({ item, onClose, token, scopeLabel, dragHandle, dropTarget }: { item: Reference; onClose?: () => void; token: string | null; scopeLabel: string; dragHandle?: object; dropTarget?: object }) {
+export function RefCard({ item, onClose, token, scopeLabel, dragHandle, dropTarget, background }: { background?: boolean; item: Reference; onClose?: () => void; token: string | null; scopeLabel: string; dragHandle?: object; dropTarget?: object }) {
   const icon = item.kind === 'youtube' ? <Youtube size={14} /> : item.kind === 'image' ? <ImageIcon size={14} /> : item.kind === 'video' ? <Film size={14} /> : <Globe size={14} />;
   const href = item.kind === 'youtube' ? `https://www.youtube.com/watch?v=${item.url}&t=${Math.floor(item.start ?? 0)}` : item.kind === 'image' || item.kind === 'video' ? withShare(item.url, token) : item.url;
   return <div className="ref-card" {...dropTarget}>
@@ -333,7 +339,7 @@ export function RefCard({ item, onClose, token, scopeLabel, dragHandle, dropTarg
     <div className="ref-card-body">
       {item.kind === 'youtube' && <YouTubeLoop videoId={item.url} start={item.start} end={item.end} />}
       {item.kind === 'image' && <img src={withShare(item.url, token)} alt={item.title} />}
-      {item.kind === 'video' && <VideoLoop src={withShare(item.url, token)} start={item.start} end={item.end} />}
+      {item.kind === 'video' && <VideoLoop src={withShare(item.url, token)} start={item.start} end={item.end} background={background} />}
       {item.kind === 'link' && (item.embeddable
         ? <div className="link-frame"><iframe src={item.url} title={item.title} sandbox="allow-scripts allow-same-origin allow-popups" /></div>
         : <div style={{ padding: 16, display: 'grid', gap: 8, background: 'var(--panel)' }}>
@@ -365,19 +371,26 @@ type PanelProps = {
   token: string | null;
   hidden: Set<string>;
   onToggleHidden: (id: string) => void;
-  onAdd: (form: FormData) => Promise<boolean>;
+  onAdd: (form: FormData, selection?: { range: FrameRange; duration: number; slot: number }) => Promise<boolean>;
+  onPreview: () => void;
+  onTrim: (item: Reference) => void;
   onDelete: (item: Reference) => void;
   onEdit: (item: Reference, patch: RefPatch) => Promise<boolean>;
   onDuplicate: (item: Reference, patch: RefPatch) => Promise<boolean>;
   onReorder: (dragged: string, target: string, after: boolean) => void;
   onReferenceDrag: (id: string | null) => void;
+  onCompare?: (slot: number, refId: string) => void;
+  panes: number;
 };
 
 export type RefPatch = { title?: string; url?: string; start?: number | null; end?: number | null; versionId?: string | null; motionId?: string | null };
 
 type RefFilter = 'current' | 'common' | 'byVersion';
 
-export function ReferencesPanel({ references, segments, versions, currentVersionId, selectedMotion, canEdit, token, hidden, onToggleHidden, onAdd, onDelete, onEdit, onDuplicate, onReorder, onReferenceDrag }: PanelProps) {
+export function ReferencesPanel({ references, segments, versions, currentVersionId, selectedMotion, canEdit, token, hidden, onToggleHidden, onAdd, onDelete, onEdit, onDuplicate, onReorder, onReferenceDrag, onCompare, panes, onPreview, onTrim }: PanelProps) {
+  const [preview, setPreview] = useState<File | string | null>(null);
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [showAdd, setShowAdd] = useState(false);
   const [mode, setMode] = useState<'url' | 'image' | 'video'>('url');
   const [url, setUrl] = useState('');
   const [title, setTitle] = useState('');
@@ -393,6 +406,7 @@ export function ReferencesPanel({ references, segments, versions, currentVersion
   const file = useRef<HTMLInputElement>(null);
   const segmentName = (motionId: string | null) => motionId ? segments.find((segment) => segment.motionId === motionId || segment.mergedFrom.includes(motionId))?.name ?? '이전 구간' : '작업 전체';
   const isYoutube = /youtu\.?be/.test(url);
+  useEffect(() => { setSelectedFile(null); setStart(''); setEnd(''); }, [mode]);
   useEffect(() => { setScope(selectedMotion ?? ''); }, [selectedMotion]);
   useEffect(() => { setVersionScope(currentVersionId ?? ''); }, [currentVersionId]);
 
@@ -415,16 +429,16 @@ export function ReferencesPanel({ references, segments, versions, currentVersion
         ...[...versions].reverse().map((v) => ({ key: v.id, label: `V${v.number}${v.id === currentVersionId ? ' (지금 보는 버전)' : ''}`, items: references.filter((item) => item.versionId === v.id) })),
       ];
 
-  async function submit() {
+  async function submit(selection?: { range: FrameRange; duration: number; slot: number }) {
     const form = new FormData();
     if (mode !== 'url') {
       const chosen = file.current?.files?.[0];
-      if (!chosen) return;
+      if (!chosen) return false;
       form.set('file', chosen);
     }
     if (mode === 'video' || mode === 'url') {
       if (mode === 'url') form.set('url', url);
-      const s = parseTime(start); const e = parseTime(end);
+      const { start: s, end: e } = selection ? clipSeconds(selection.range, REF_FPS) : { start: parseTime(start), end: parseTime(end) };
       if (s !== null) form.set('start', String(s));
       if (e !== null) form.set('end', String(e));
     }
@@ -432,14 +446,23 @@ export function ReferencesPanel({ references, segments, versions, currentVersion
     form.set('motionId', scope);
     form.set('versionId', versionScope);
     setBusy(true);
-    const ok = await onAdd(form);
+    const ok = await onAdd(form, selection);
     setBusy(false);
-    if (ok) { setUrl(''); setTitle(''); setStart(''); setEnd(''); if (file.current) file.current.value = ''; }
+    if (ok) { setShowAdd(false); setSelectedFile(null); setUrl(''); setTitle(''); setStart(''); setEnd(''); if (file.current) file.current.value = ''; }
+    return ok;
   }
 
+  const previewSource = mode === 'video' ? selectedFile : mode === 'url' ? youtubeId(url) : null;
   return <div className="side-scroll">
-    {canEdit && <div className="side-section" style={{ display: 'grid', gap: 8 }}>
-      <h4>레퍼런스 추가</h4>
+    {preview && <ReferenceMonitor source={{ ...(typeof preview === 'string' ? { youtube: preview } : { file: preview }),
+      title: title || (typeof preview === 'string' ? '유튜브 레퍼런스' : preview.name), start: parseTime(start), end: parseTime(end) }}
+      slots={Math.max(1, panes - 1)} onClose={() => setPreview(null)}
+      onImport={(range, duration, slot) => submit({ range, duration, slot })} />}
+    {canEdit && onCompare && <button className="btn ref-add" aria-expanded={showAdd} onClick={() => setShowAdd(!showAdd)}>
+      {showAdd ? '추가 닫기' : '+ 레퍼런스 추가'}
+    </button>}
+    {canEdit && <div className="side-section" style={{ display: onCompare && !showAdd ? 'none' : 'grid', gap: 8 }}>
+      {!onCompare && <h4>레퍼런스 추가</h4>}
       <div className="tabs"><button aria-selected={mode === 'url'} onClick={() => setMode('url')}>유튜브 · 링크</button><button aria-selected={mode === 'video'} onClick={() => setMode('video')}>영상 파일</button><button aria-selected={mode === 'image'} onClick={() => setMode('image')}>포즈 이미지</button></div>
       {mode === 'url' ? <>
         <input className="input sm" placeholder="https://youtube.com/watch?v=… 또는 웹 주소" value={url} onChange={(event) => setUrl(event.target.value)} />
@@ -449,13 +472,16 @@ export function ReferencesPanel({ references, segments, versions, currentVersion
           <input className="input sm" placeholder="끝 0:18" value={end} onChange={(event) => setEnd(event.target.value)} />
         </div>}
       </> : mode === 'video' ? <>
-        <input key="video" ref={file} type="file" accept="video/mp4,video/webm,video/quicktime,.mp4,.mov,.m4v,.webm" className="input sm" style={{ paddingTop: 3 }} />
+        <input key="video" ref={file} type="file" onChange={event => setSelectedFile(event.target.files?.[0] ?? null)} accept="video/mp4,video/webm,video/quicktime,.mp4,.mov,.m4v,.webm" className="input sm" style={{ paddingTop: 3 }} />
         <div className="row">
           <input className="input sm" placeholder="반복 시작 0:02 (선택)" value={start} onChange={(event) => setStart(event.target.value)} />
           <span className="muted">–</span>
           <input className="input sm" placeholder="끝 0:05 (선택)" value={end} onChange={(event) => setEnd(event.target.value)} />
         </div>
       </> : <input key="image" ref={file} type="file" accept="image/png,image/jpeg,image/gif,image/webp" className="input sm" style={{ paddingTop: 3 }} />}
+      {previewSource && <button className="btn sm ref-trim" disabled={busy} onClick={() => { onPreview(); setPreview(previewSource); }}>
+        [ ] 구간 선택 후 가져오기
+      </button>}
       <input className="input sm" placeholder="제목 (선택)" value={title} onChange={(event) => setTitle(event.target.value)} />
       <div className="row">
         <select className="select sm" value={versionScope} onChange={(event) => setVersionScope(event.target.value)} title="어느 버전의 레퍼런스인지">
@@ -470,7 +496,7 @@ export function ReferencesPanel({ references, segments, versions, currentVersion
       </div>
     </div>}
     {references.length > 0 && <div className="side-section" style={{ paddingBottom: 0 }}>
-      <p className="hint ref-drag-help">레퍼런스를 영상 위로 끌어 놓으면 나란히 볼 수 있어요.</p>
+      {!onCompare && <p className="hint ref-drag-help">레퍼런스를 영상 위로 끌어 놓으면 나란히 볼 수 있어요.</p>}
       <div className="tabs" role="tablist" aria-label="레퍼런스 보기">
         <button aria-selected={filter === 'current'} onClick={() => setFilter('current')} title="지금 보는 버전 레퍼런스 + 공통 레퍼런스">{current ? `V${current.number}` : '현재 버전'} <span className="muted">{currentCount}</span></button>
         <button aria-selected={filter === 'common'} onClick={() => setFilter('common')} title="모든 버전에 쓰는 공통 레퍼런스만">공통 <span className="muted">{commonCount}</span></button>
@@ -481,14 +507,23 @@ export function ReferencesPanel({ references, segments, versions, currentVersion
     {groups.map((group) => group.items.length > 0 && <div className="side-section" key={group.key}>
       <h4>{group.label}</h4>
       {group.items.map((item) => <div key={item.id} className="ref-list-entry" {...(canEdit ? drag.target(item.id) : {})}>
-        <div className="ref-list-item" {...(editing !== item.id ? drag.handle(item.id) : {})}>
+        <div className="ref-list-item" {...(!onCompare && editing !== item.id ? drag.handle(item.id) : {})}>
           <span className="drag-grip" title={canEdit ? '영상 위로 끌어 비교하거나 목록 안에서 순서 바꾸기' : '영상 위로 끌어 비교하기'} aria-hidden>⠿</span>
           <span className="ref-icon">{item.kind === 'image' ? <img src={withShare(item.url, token)} alt="" draggable={false} /> : item.kind === 'youtube' ? <Youtube size={16} /> : item.kind === 'video' ? <Film size={16} /> : <Globe size={16} />}</span>
           <div style={{ minWidth: 0, flex: 1 }}>
             <div style={{ fontSize: 13, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={item.title}>{item.title}</div>
             <div className="hint">{filter !== 'byVersion' && <span className={`ref-ver${item.versionId ? '' : ' common'}`}>{versionName(item.versionId)}</span>}{segmentName(item.motionId)}{item.kind === 'youtube' || item.kind === 'video' ? ` · ${fmt(item.start ?? 0)}–${fmt(item.end)} 반복` : ''}</div>
           </div>
-          {item.versionId && item.versionId !== currentVersionId
+          {(item.kind === 'video' || item.kind === 'youtube') && <button className="btn sm ref-trim" title="미리 보고 구간 선택"
+            aria-label={item.title + ' 구간 선택'} onClick={() => onTrim(item)}>[ ]</button>}
+          {onCompare ? (panes <= 2
+            ? <button className="btn sm active" onClick={() => onCompare(0, item.id)}>비교</button>
+            : <select className="select sm ref-slot" aria-label={item.title + ' 비교할 화면'} value=""
+              onChange={(event) => onCompare(Number(event.target.value), item.id)}>
+              <option value="" disabled>비교</option>
+              {['B', 'C', 'D'].slice(0, panes - 1).map((slot, i) => <option key={slot} value={i}>{slot} 화면</option>)}
+            </select>)
+            : item.versionId && item.versionId !== currentVersionId
             ? <button className="btn sm" disabled title={`${versionName(item.versionId)}을(를) 볼 때 옆 패널에 띄울 수 있습니다`}>{versionName(item.versionId)} 전용</button>
             : <button className={`btn sm${hidden.has(item.id) ? '' : ' active'}`} onClick={() => onToggleHidden(item.id)} title="옆 패널에 띄우기">{hidden.has(item.id) ? '띄우기' : '표시 중'}</button>}
           {canEdit && <button className={`btn ghost icon sm${editing === item.id ? ' active' : ''}`} title="편집" aria-label="편집" onClick={() => setEditing(editing === item.id ? null : item.id)}><Pen size={13} /></button>}
@@ -503,7 +538,12 @@ export function ReferencesPanel({ references, segments, versions, currentVersion
   </div>;
 }
 
-const timeText = (seconds: number | null) => seconds === null ? '' : `${Math.floor(seconds / 60)}:${(seconds % 60).toFixed(seconds % 1 ? 1 : 0).padStart(seconds % 1 ? 4 : 2, '0')}`;
+const timeText = (seconds: number | null) => {
+  if (seconds === null) return '';
+  const micros = Math.round(seconds * 1000000);
+  const fraction = String(micros % 1000000).padStart(6, '0').replace(/0+$/, '');
+  return Math.floor(micros / 60000000) + ':' + String(Math.floor(micros / 1000000) % 60).padStart(2, '0') + (fraction ? '.' + fraction : '');
+};
 
 function RefEditor({ item, versions, segments, currentVersionId, onCancel, onSave, onDuplicate }: {
   item: Reference; versions: { id: string; number: number }[]; segments: Segment[]; currentVersionId: string | null;

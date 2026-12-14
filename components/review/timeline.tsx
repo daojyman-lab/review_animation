@@ -1,6 +1,6 @@
 'use client';
 
-import { useRef, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { SEGMENT_COLORS, type Segment } from '@/lib/types';
 import { frameLabel } from './feedback-range';
 import { dragSegment, rangeLabel } from './logic';
@@ -49,7 +49,15 @@ export function Timeline({ frameCount, frame, onSeek, segments, selectedMotion, 
   const segmentRow = useRef<HTMLDivElement>(null);
   const count = Math.max(1, frameCount);
   const pct = (value: number) => `${(value / count) * 100}%`;
-  const labelStep = LABEL_STEPS.find((step) => count / step <= 14) ?? 600;
+  const [labelCount, setLabelCount] = useState(14);
+  useEffect(() => {
+    const observer = new ResizeObserver(([entry]) => {
+      setLabelCount(Math.min(14, Math.max(2, Math.floor(entry.contentRect.width / 42))));
+    });
+    if (lane.current) observer.observe(lane.current);
+    return () => observer.disconnect();
+  }, []);
+  const labelStep = LABEL_STEPS.find((step) => count / step <= labelCount) ?? 600;
   const minorStep = count <= 160 ? 1 : Math.max(1, labelStep / 5);
 
   function scrub(event: ReactPointerEvent<HTMLDivElement>) {

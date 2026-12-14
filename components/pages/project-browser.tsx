@@ -13,6 +13,7 @@ import { IntegrationsDialog } from './integrations-dialog';
 type Dialog = null | 'folder' | 'work' | 'members' | 'share' | 'settings' | 'integrations' | { rename: WorkCard } | { move: WorkCard } | { renameFolder: FolderNode };
 
 export function ProjectBrowser({ user, initial }: { user: { name: string; email: string }; initial: ProjectOverview }) {
+  const [navigation, setNavigation] = useState(false);
   const [data, setData] = useState(initial);
   const [folderId, setFolderId] = useState<string | null>(null);
   const [dialog, setDialog] = useState<Dialog>(null);
@@ -66,7 +67,8 @@ export function ProjectBrowser({ user, initial }: { user: { name: string; email:
       <div className="crumbs"><I.ChevronRight size={12} /><strong>{data.project.name}</strong></div>
     </TopBar>
     <div className="browser">
-      <aside className="sidebar">
+      {navigation && <button className="project-shade" aria-label="프로젝트 메뉴 닫기" onClick={() => setNavigation(false)} />}
+      <aside id="project-menu" className={`sidebar${navigation ? ' open' : ''}`} onClick={() => setNavigation(false)}>
         <div className={`tree-item${folderId === null ? ' active' : ''}${dropTarget === 'root' ? ' drop' : ''}`} onClick={() => setFolderId(null)}
           onDragOver={(event) => { if (dragWork) { event.preventDefault(); setDropTarget('root'); } }} onDragLeave={() => setDropTarget(null)}
           onDrop={(event) => { event.preventDefault(); setDropTarget(null); if (dragWork) void moveWork(dragWork, null); }}>
@@ -84,6 +86,8 @@ export function ProjectBrowser({ user, initial }: { user: { name: string; email:
       </aside>
       <main className="browser-main">
         <div className="toolbar">
+          <button className="btn mobile-only project-menu-button" aria-expanded={navigation} aria-controls="project-menu"
+            onClick={() => setNavigation(!navigation)}><I.Folder />폴더 · 설정<I.ChevronDown size={13} /></button>
           <div className="crumbs" style={{ fontSize: 20, gap: 8 }}>
             {folderId ? <a onClick={() => setFolderId(null)} style={{ cursor: 'pointer' }}>모든 작업</a> : <h1>모든 작업</h1>}
             {pathOf(folderId).map((folder, index, list) => <span key={folder.id} className="row" style={{ gap: 8 }}><I.ChevronRight size={14} />
