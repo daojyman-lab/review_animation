@@ -331,6 +331,7 @@ input[type="checkbox"] { accent-color: var(--accent-2); width: 15px; height: 15p
 .fb { padding: 10px 12px; border-radius: var(--radius); border: 1px solid transparent; cursor: pointer; display: grid; gap: 6px; transition: background .1s, border-color .1s; }
 .fb:hover { background: var(--panel-2); }
 .fb.active { background: var(--panel-2); border-color: var(--line-2); }
+.fb.here { background: rgba(124, 147, 255, .12); border-color: rgba(124, 147, 255, .55); }
 .fb.done .fb-text { color: var(--muted); }
 .fb-head { display: flex; align-items: center; gap: 8px; font-size: 12px; }
 .fb-head b { font-size: 13px; font-weight: 600; }

@@ -22,6 +22,7 @@ import { addSegmentAt, carriedTodos, motionKeys, segmentAt, segmentForMotion, sp
 
 const viewUploadFailed = (names: string[]) => `초안은 만들었지만 ${names.join(', ')} 시점을 올리지 못했습니다. ⋯ 메뉴에서 다시 추가해 주세요.`;
 const HUD_KEY = 'fr_hud';
+const FOLLOW_KEY = 'fr_follow_feedback';
 const isoDate = (ms: number) => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const SPEEDS = [0.1, 0.25, 0.5, 1, 1.5, 2];
 const GUEST_KEY = 'fr_guest_name';
@@ -63,6 +64,10 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
   const [layout, setLayout] = useState<LayoutId>('1');
   const [extra, setExtra] = useState<PaneSel[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
+  /** Feedback panel follows the playhead: frames with feedback open the feedback tab and scroll to their notes. */
+  const [follow, setFollowState] = useState(true);
+  useEffect(() => { if (localStorage.getItem(FOLLOW_KEY) === '0') setFollowState(false); }, []);
+  const setFollow = (value: boolean) => { setFollowState(value); localStorage.setItem(FOLLOW_KEY, value ? '1' : '0'); };
   const [editSegments, setEditSegments] = useState<Segment[] | null>(null);
   const [savingSegments, setSavingSegments] = useState(false);
   const [dialog, setDialog] = useState<'version' | 'view' | 'help' | 'guest' | 'maxImport' | null>(null);
@@ -113,7 +118,6 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
     const stored = shareToken ? localStorage.getItem(GUEST_KEY) : null;
     setGuestName(stored);
     void load(stored);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [workId]);
 
   // Pick the initial version once data arrives.
@@ -674,6 +678,16 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
 
   // ----- derived for render -----
   const versionFeedback = useMemo(() => data && version ? topLevel(data.feedback).filter((item) => item.versionId === version.id) : [], [data, version]);
+  const followIds = useMemo(() => follow ? versionFeedback.filter((item) => item.frame === frame).map((item) => item.id) : [], [follow, versionFeedback, frame]);
+  const followKey = followIds.join(',');
+  // Landing on a frame with feedback (stepping, scrubbing, seeking) brings the feedback tab forward,
+  // unless the user is busy editing segments or a path, typing somewhere, or watching playback.
+  useEffect(() => {
+    if (!followKey || playing || editSegments || pathEdit) return;
+    const focused = document.activeElement;
+    if (focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement || focused instanceof HTMLSelectElement) return;
+    setTab('feedback');
+  }, [followKey]);
   const carried = useMemo(() => data && version ? carriedTodos(data.feedback, data.versions, version) : [], [data, version]);
   const markers: Marker[] = versionFeedback.filter((item) => item.frame !== null).map((item) => ({ id: item.id, frame: item.frame!, done: item.done, sketch: item.strokes.length > 0 || !!item.image }));
   const badges: Record<string, number> = {};
@@ -928,6 +942,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
             <button className="side-tab" role="tab" aria-selected={tab === 'refs'} onClick={() => setTab('refs')}><I.Image size={14} />레퍼런스{references.length > 0 && <span className="n">{references.length}</span>}</button>
           </div>
           {tab === 'feedback' && <FeedbackPanel data={data} version={{ ...version, segments }} frame={frame} selectedMotion={selectedMotion} activeId={activeId} onOpen={openFeedback}
+            follow={follow} onFollowChange={setFollow} followIds={followIds} playing={playing}
             pendingStrokes={pending.length} onClearStrokes={() => setPending([])} drawing={drawing}
             onToggleDraw={() => { if (drawing) setDrawing(false); else chooseTool(tool); }} onSubmit={submitFeedback} onToggleDone={toggleDone} onDelete={deleteFeedback} onReassign={reassign} composerRef={composerRef} canReassign={perms.canUpload && !editSegments} />}
           {tab === 'segments' && <SegmentsPanel version={version} previous={previous} segments={segments} editing={!!editSegments} canEdit={perms.canUpload}
