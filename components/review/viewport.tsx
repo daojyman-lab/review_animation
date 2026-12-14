@@ -14,7 +14,7 @@ type Props = {
   label?: ReactNode;
   readout?: ReactNode;
   /** Work date shown in the top-right corner (the version's upload date). */
-  date?: string | null;
+  date?: ReactNode;
   outOfRange?: string | null;
   drawing?: boolean;
   shownStrokes?: { strokes: Stroke[]; highlight?: boolean }[];
@@ -128,7 +128,7 @@ export function Viewport({ src, videoRef, scrubRef, onLoaded, width, height, lab
   return <div className={`viewport${className ? ` ${className}` : ''}`} ref={container} style={style}>
     {label && <div className="viewport-label">{label}</div>}
     {(date || readout) && <div className="viewport-corner">
-      {date && <div className="frame-readout work-date" title="이 버전을 올린 날짜">{date}</div>}
+      {date}
       {readout && <div className="frame-readout">{readout}</div>}
     </div>}
     <div className="frame-box" style={{ width: box.w, height: box.h }}>

@@ -54,6 +54,8 @@ export type Version = {
   publishedAt: number | null;
   createdAt: number;
   createdBy: string | null;
+  /** Work date set by the uploader (YYYY-MM-DD); null means the upload date. */
+  workDate: string | null;
   frameCount: number;
   views: View[];
   segments: Segment[];

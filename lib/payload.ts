@@ -3,7 +3,7 @@ import { guestVersionIds, projectRow, settingsOf, type Access } from './access';
 import { userNames } from './auth';
 import type { Feedback, Reference, Segment, Trajectory, Version, View, WorkPayload, ReviewStatus } from './types';
 
-type VersionRow = { id: string; number: number; status: string; published: number; published_at: number | null; created_at: number; created_by: string | null };
+type VersionRow = { id: string; number: number; status: string; published: number; published_at: number | null; created_at: number; created_by: string | null; work_date: string | null };
 type ViewRow = { id: string; version_id: string; name: string; frame_count: number; width: number; height: number; frame_offset: number; is_primary: number; has_thumb: number };
 type SegmentRow = { id: string; version_id: string; motion_id: string; merged_from: string; name: string; start_frame: number; end_frame: number; memo: string; color: number };
 type FeedbackRow = { id: string; version_id: string; view_id: string | null; frame: number | null; motion_id: string | null; parent_id: string | null; text: string; strokes: string;
@@ -65,7 +65,7 @@ export function workPayload(workId: string, access: Access, guestName: string | 
     const primary = own.find((view) => view.primary) ?? own[0];
     return {
       id: row.id, number: row.number, status: row.status as ReviewStatus, published: !!row.published, publishedAt: row.published_at,
-      createdAt: row.created_at, createdBy: row.created_by, frameCount: primary?.frameCount ?? 0, views: own,
+      createdAt: row.created_at, createdBy: row.created_by, workDate: row.work_date ?? null, frameCount: primary?.frameCount ?? 0, views: own,
       segments: segments.filter((segment) => segment.version_id === row.id).map(mapSegment),
       trajectories: trajectories.filter((item) => item.version_id === row.id).map((item): Trajectory => ({
         id: item.id, viewId: item.view_id, name: item.name, color: item.color, source: item.source as Trajectory['source'], points: JSON.parse(item.points),

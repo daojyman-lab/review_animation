@@ -11,10 +11,16 @@ function version(id: string) {
 export const PATCH = handler<{ id: string }>(async (request, { id }) => {
   const row = version(id);
   const access = await requireMember(row.project_id);
-  const input = await body<{ status?: string; publish?: boolean }>(request);
+  const input = await body<{ status?: string; publish?: boolean; workDate?: string | null }>(request);
   if (input.status !== undefined) {
     if (!['pending', 'changes_requested', 'approved'].includes(input.status)) fail(400, '검토 상태를 확인해 주세요.');
     run('UPDATE versions SET status = ? WHERE id = ?', input.status, id);
+  }
+  if (input.workDate !== undefined) {
+    if (!access.canUpload) fail(403, '업로드 권한이 있는 참여자만 작업 날짜를 바꿀 수 있습니다.');
+    const value = input.workDate || null;
+    if (value !== null && (!/^\d{4}-\d{2}-\d{2}$/.test(value) || Number.isNaN(Date.parse(value)))) fail(400, '날짜를 확인해 주세요.');
+    run('UPDATE versions SET work_date = ? WHERE id = ?', value, id);
   }
   if (input.publish !== undefined) {
     if (!access.canUpload) fail(403, '업로드 권한이 있는 참여자만 공개할 수 있습니다.');

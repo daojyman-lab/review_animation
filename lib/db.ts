@@ -203,6 +203,8 @@ function migrate(database: DatabaseSync) {
   if (!refs.has('sort')) database.exec('ALTER TABLE refs ADD COLUMN sort INTEGER NOT NULL DEFAULT 0');
   // Duplicated references share the original's uploaded file: media name is `${file_id ?? id}.img|.vid`.
   if (!refs.has('file_id')) database.exec('ALTER TABLE refs ADD COLUMN file_id TEXT');
+  // Work date the animator sets per version (YYYY-MM-DD); NULL means the upload date.
+  if (!columns('versions').has('work_date')) database.exec('ALTER TABLE versions ADD COLUMN work_date TEXT');
 }
 
 export function id(prefix = ''): string {

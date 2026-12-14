@@ -6,13 +6,13 @@ type Media = { frameCount: number; width: number; height: number; hasThumb: bool
  * Add the next version of a work with one primary view. The previous version's motion
  * segments carry forward so the uploader only adjusts what changed.
  */
-export function insertVersion(workId: string, userId: string, viewId: string, media: Media, viewName = '기본 시점') {
+export function insertVersion(workId: string, userId: string, viewId: string, media: Media, viewName = '기본 시점', workDate: string | null = null) {
   return tx(() => {
     const previous = get<{ id: string; number: number }>('SELECT id, number FROM versions WHERE work_id = ? ORDER BY number DESC LIMIT 1', workId);
     const versionId = newId('v_');
     const number = (previous?.number ?? 0) + 1;
-    run("INSERT INTO versions (id, work_id, number, status, published, created_by, created_at) VALUES (?, ?, ?, 'pending', 0, ?, ?)",
-      versionId, workId, number, userId, now());
+    run("INSERT INTO versions (id, work_id, number, status, published, created_by, created_at, work_date) VALUES (?, ?, ?, 'pending', 0, ?, ?, ?)",
+      versionId, workId, number, userId, now(), workDate);
     run('INSERT INTO views (id, version_id, name, frame_count, width, height, frame_offset, is_primary, has_thumb, sort, created_at) VALUES (?, ?, ?, ?, ?, ?, 0, 1, ?, 0, ?)',
       viewId, versionId, viewName, media.frameCount, media.width, media.height, media.hasThumb ? 1 : 0, now());
     const last = media.frameCount - 1;
