@@ -21,6 +21,8 @@ import { DrawToolbar, LayoutPicker, SKETCH_COLORS, layoutOf, type LayoutId } fro
 import { addSegmentAt, carriedTodos, motionKeys, segmentAt, segmentForMotion, splitSegments, topLevel } from './logic';
 
 const viewUploadFailed = (names: string[]) => `초안은 만들었지만 ${names.join(', ')} 시점을 올리지 못했습니다. ⋯ 메뉴에서 다시 추가해 주세요.`;
+const HUD_KEY = 'fr_hud';
+const workDate = (ms: number) => { const d = new Date(ms); return `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')}`; };
 const SPEEDS = [0.1, 0.25, 0.5, 1, 1.5, 2];
 const GUEST_KEY = 'fr_guest_name';
 
@@ -47,6 +49,9 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
   const [selectedMotion, setSelectedMotion] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>('feedback');
   const [loop, setLoop] = useState(true);
+  const [hud, setHudState] = useState(true);
+  useEffect(() => { if (localStorage.getItem(HUD_KEY) === '0') setHudState(false); }, []);
+  const setHud = (next: (value: boolean) => boolean) => setHudState((value) => { const result = next(value); localStorage.setItem(HUD_KEY, result ? '1' : '0'); return result; });
   const [muted, setMuted] = useState(true);
   const [drawing, setDrawing] = useState(false);
   const [color, setColor] = useState(SKETCH_COLORS[0]);
@@ -621,6 +626,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
     if ((event.ctrlKey || event.metaKey) && (key.toLowerCase() === 'y' || (key.toLowerCase() === 'z' && event.shiftKey))) { event.preventDefault(); redoStroke(); return; }
     if ((event.ctrlKey || event.metaKey) && key.toLowerCase() === 'z') { event.preventDefault(); undoStroke(); return; }
     if (event.ctrlKey || event.metaKey || event.altKey) return;
+    if (key === 'h' || key === 'H') { setHud((value) => !value); return; }
     if (key === 'l' || key === 'L') { userMove(); setLoop((value) => !value); return; }
     if ((key === 'd' || key === 'D') && data?.permissions.canComment && !pathEdit) { pauseAll(); setDrawing((value) => !value); setTab('feedback'); return; }
     if (key === 'c' || key === 'C') { event.preventDefault(); setTab('feedback'); setTimeout(() => composerRef.current?.focus(), 0); return; }
@@ -771,6 +777,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
             V{v.number} <span className="spacer" /><StatusPill status={v.status} published={v.published} /></button>)}
         </div>}
       </div>}
+      <button className={`btn sm${hud ? ' active' : ''}`} onClick={() => setHud((value) => !value)} title="HUD 켜기/끄기 (H): 버전·시점 표시, 작업 날짜, 프레임 숫자">HUD</button>
       <LayoutPicker value={activeLayout.id} onChange={applyLayout} open={menu === 'layout'} onOpen={(open) => setMenu(open ? 'layout' : null)} />
     </>} />;
 
@@ -802,8 +809,8 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
           <div className={`stage${compareView ? ' split' : ''}`} style={{ gridTemplateAreas: activeLayout.areas, gridTemplateColumns: activeLayout.cols, gridTemplateRows: activeLayout.rows }}>
             <Viewport style={{ gridArea: 'a' }} src={mediaUrl(view.id)} videoRef={main.ref} scrubRef={main.scrubRef} onLoaded={() => { main.player.seek(Math.max(0, Math.min(main.player.frame, frameCount - 1))); }}
               width={view.width} height={view.height} outOfRange={outOfRange}
-              label={<><span className="tag">V{version.number}</span>{version.views.length > 1 && <span className="tag">{view.name}</span>}{selectedSegment && <span className="tag">{selectedSegment.name}</span>}</>}
-              readout={compareView ? `${frame}f` : null}
+              label={hud ? <><span className="tag">V{version.number}</span>{version.views.length > 1 && <span className="tag">{view.name}</span>}{selectedSegment && <span className="tag">{selectedSegment.name}</span>}</> : null}
+              readout={hud && compareView ? `${frame}f` : null} date={hud ? workDate(version.createdAt) : null}
               drawing={drawing} shownStrokes={shownStrokes} shownImages={shownImages} pending={pending} color={color} brush={brush} opacity={opacity} tool={tool}
               onStroke={(stroke) => { setPending((list) => [...list, stroke]); setRedo([]); }} paintOverlay={paintMain} onPick={pathEdit ? pickPoint : undefined}
               onDraft={(stroke) => { draft.current = stroke; if (stroke) shareInk(); }}>
@@ -829,7 +836,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
               </div>}
             </Viewport>
             {compareView && compareVersion && <Viewport style={{ gridArea: 'b' }} src={mediaUrl(compareView.id)} videoRef={side.ref} scrubRef={side.scrubRef} onLoaded={() => side.player.seek(mapToCompare(main.player.frame))}
-              width={compareView.width} height={compareView.height} outOfRange={compareOut} readout={`${side.player.frame}f`} paintOverlay={paintSide}
+              width={compareView.width} height={compareView.height} outOfRange={compareOut} readout={hud ? `${side.player.frame}f` : null} date={hud ? workDate(compareVersion.createdAt) : null} paintOverlay={paintSide}
               label={<>
                 <PaneVersionSelect versions={data.versions} value={compareVersion.id} onChange={(id) => { userMove(); setCompare({ versionId: id, viewId: null }); }} />
                 {compareVersion.views.length > 1
@@ -841,7 +848,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
               </>} />}
             {extraPanes.map((pane) => <Viewport key={pane.index} style={{ gridArea: pane.index === 0 ? 'c' : 'd' }} src={mediaUrl(pane.view.id)} videoRef={pane.handle.ref} scrubRef={pane.handle.scrubRef}
               onLoaded={() => pane.handle.player.seek(mapFor(pane.segment)(main.player.frame))}
-              width={pane.view.width} height={pane.view.height} readout={`${pane.handle.player.frame}f`}
+              width={pane.view.width} height={pane.view.height} readout={hud ? `${pane.handle.player.frame}f` : null} date={hud ? workDate(pane.version.createdAt) : null}
               outOfRange={!pane.handle.player.covers(pane.handle.player.frame) ? `${pane.view.name} 시점은 ${pane.handle.player.first}–${pane.handle.player.last}f 범위만 있습니다` : null}
               label={<>
                 <PaneVersionSelect versions={data.versions} value={pane.version.id} onChange={(id) => { userMove(); setExtra((list) => list.map((sel, i) => i === pane.index ? { versionId: id, viewId: null } : sel)); }} />
@@ -947,7 +954,7 @@ function MuteSync({ muted, video }: { muted: boolean; video: HTMLVideoElement | 
 function ShortcutsDialog({ onClose }: { onClose: () => void }) {
   const rows: [string, string][] = [
     ['재생 / 정지', 'Space'], ['한 프레임 이동', '← →'], ['10프레임 이동', 'Shift + ← →'], ['이전 / 다음 구간', '↑ ↓'],
-    ['구간 처음 / 끝', 'Home End'], ['이전 / 다음 코멘트', '[ ]'], ['반복 재생', 'L'], ['스케치', 'D'],
+    ['구간 처음 / 끝', 'Home End'], ['이전 / 다음 코멘트', '[ ]'], ['반복 재생', 'L'], ['HUD 켜기 / 끄기', 'H'], ['스케치', 'D'],
     ['코멘트 입력', 'C'], ['스케치 되돌리기', 'Ctrl + Z'], ['스케치 다시 실행', 'Ctrl + Shift + Z'], ['구간 나누기 (편집 중)', 'S'], ['카메라 시점 전환', '1 – 9'],
     ['궤적 점 지우기 (찍는 중)', 'Del'], ['선택 해제', 'Esc'], ['코멘트 등록', 'Ctrl + Enter'],
   ];

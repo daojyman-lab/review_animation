@@ -13,6 +13,8 @@ type Props = {
   height: number;
   label?: ReactNode;
   readout?: ReactNode;
+  /** Work date shown in the top-right corner (the version's upload date). */
+  date?: string | null;
   outOfRange?: string | null;
   drawing?: boolean;
   shownStrokes?: { strokes: Stroke[]; highlight?: boolean }[];
@@ -80,7 +82,7 @@ export function paintStroke(ctx: CanvasRenderingContext2D, stroke: Stroke, w: nu
   ctx.restore();
 }
 
-export function Viewport({ src, videoRef, scrubRef, onLoaded, width, height, label, readout, outOfRange, drawing, shownStrokes = [], shownImages = [], pending = [], onStroke, onDraft, color = '#ff4d4f', brush = 4, opacity = 1, tool = 'pen', className, style, children, paintOverlay, onPick }: Props) {
+export function Viewport({ src, videoRef, scrubRef, onLoaded, width, height, label, readout, date, outOfRange, drawing, shownStrokes = [], shownImages = [], pending = [], onStroke, onDraft, color = '#ff4d4f', brush = 4, opacity = 1, tool = 'pen', className, style, children, paintOverlay, onPick }: Props) {
   const container = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [box, setBox] = useState({ w: 0, h: 0 });
@@ -125,7 +127,10 @@ export function Viewport({ src, videoRef, scrubRef, onLoaded, width, height, lab
 
   return <div className={`viewport${className ? ` ${className}` : ''}`} ref={container} style={style}>
     {label && <div className="viewport-label">{label}</div>}
-    {readout && <div className="frame-readout">{readout}</div>}
+    {(date || readout) && <div className="viewport-corner">
+      {date && <div className="frame-readout work-date" title="이 버전을 올린 날짜">{date}</div>}
+      {readout && <div className="frame-readout">{readout}</div>}
+    </div>}
     <div className="frame-box" style={{ width: box.w, height: box.h }}>
       <video key={src} ref={videoRef} src={src} preload="auto" playsInline muted onLoadedMetadata={onLoaded} disablePictureInPicture />
       {scrubRef && <canvas key={`scrub-${src}`} ref={scrubRef} className="scrub-frame" style={{ visibility: 'hidden' }} />}

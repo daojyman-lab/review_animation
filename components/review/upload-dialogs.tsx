@@ -89,20 +89,25 @@ function videoForm(file: File, info: VideoInfo) {
   return data;
 }
 
+// Words are matched as whole tokens of the file name (split on _ - . space and camelCase), so "side_L" and "camLeft" both count.
 const VIEW_WORDS: [RegExp, string][] = [
-  [/(^|[^a-z])(side|left|right|lt|rt)([^a-z]|$)|측면|옆/i, '측면'],
-  [/(^|[^a-z])(back|rear)([^a-z]|$)|후면|뒤/i, '후면'],
-  [/(^|[^a-z])(front)([^a-z]|$)|정면|앞/i, '정면'],
-  [/(^|[^a-z])(top)([^a-z]|$)|위|탑/i, '위'],
-  [/(^|[^a-z])(persp|perspective)([^a-z]|$)|퍼스/i, '퍼스'],
+  [/^(left|lt|l|lside|sidel|leftside|sideleft)$|좌측|왼쪽/i, '좌측'],
+  [/^(right|rt|r|rside|sider|rightside|sideright)$|우측|오른쪽/i, '우측'],
+  [/^(side)$|측면|옆/i, '측면'],
+  [/^(back|rear)$|후면|뒤/i, '후면'],
+  [/^(front)$|정면|앞/i, '정면'],
+  [/^(top)$|위|탑/i, '위'],
+  [/^(persp|perspective)$|퍼스/i, '퍼스'],
 ];
+
+const tokens = (base: string) => base.replace(/([a-z])([A-Z])/g, '$1 $2').split(/[\s_.\-()[\]]+/).filter(Boolean);
 
 const stem = (file: File) => file.name.replace(/\.[^.]+$/, '');
 
 /** Guess a view name from the file name: known words (side, back…) first, then the previous version's names, then the bare file name. */
 export function guessViewName(file: File, taken: string[], suggestions: string[], others: File[]) {
   const base = stem(file);
-  for (const [pattern, name] of VIEW_WORDS) if (pattern.test(base) && !taken.includes(name)) return name;
+  for (const [pattern, name] of VIEW_WORDS) if (tokens(base).some((token) => pattern.test(token)) && !taken.includes(name)) return name;
   const unused = suggestions.find((name) => !taken.includes(name));
   if (unused) return unused;
   // Drop the part every chosen file shares (e.g. "shot010_") so only the camera part remains.
