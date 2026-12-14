@@ -559,6 +559,12 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
     await load(); live.notifyChanged();
     return true;
   }
+  async function duplicateReference(item: Reference, patch: RefPatch) {
+    const ok = await act(() => api(`/api/refs/${item.id}`, { method: 'POST', json: patch }), '복사본을 만들었습니다.');
+    if (ok === undefined) return false;
+    await load(); live.notifyChanged();
+    return true;
+  }
   async function reorderReferences(dragged: string, target: string, after: boolean) {
     if (!data) return;
     const order = moveId(data.references.map((item) => item.id), dragged, target, after);
@@ -930,7 +936,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
             onDeleteKey={deleteKeyHere} onCreate={(name) => void createLayer(name)} onImport={() => setDialog('maxImport')}
             onUpdate={(layer, patch) => void updateLayer(layer.id, patch)} onDelete={(layer) => void deleteLayer(layer.id)} saving={savingPath} />}
           {tab === 'refs' && <ReferencesPanel references={references} segments={segments} versions={data.versions} currentVersionId={version?.id ?? null} selectedMotion={selectedMotion} canEdit={perms.member} token={shareToken}
-            hidden={new Set(references.filter((item) => !visibleRefs.includes(item)).map((item) => item.id))} onToggleHidden={toggleRef} onAdd={addReference} onDelete={deleteReference} onEdit={editReference} onReorder={(a, b, after) => void reorderReferences(a, b, after)} />}
+            hidden={new Set(references.filter((item) => !visibleRefs.includes(item)).map((item) => item.id))} onToggleHidden={toggleRef} onAdd={addReference} onDelete={deleteReference} onEdit={editReference} onDuplicate={duplicateReference} onReorder={(a, b, after) => void reorderReferences(a, b, after)} />}
         </aside>
       </div>
     </div>

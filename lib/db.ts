@@ -201,6 +201,8 @@ function migrate(database: DatabaseSync) {
   if (!refs.has('version_id')) database.exec('ALTER TABLE refs ADD COLUMN version_id TEXT');
   // Manual order (drag to reorder); ties fall back to created_at.
   if (!refs.has('sort')) database.exec('ALTER TABLE refs ADD COLUMN sort INTEGER NOT NULL DEFAULT 0');
+  // Duplicated references share the original's uploaded file: media name is `${file_id ?? id}.img|.vid`.
+  if (!refs.has('file_id')) database.exec('ALTER TABLE refs ADD COLUMN file_id TEXT');
 }
 
 export function id(prefix = ''): string {

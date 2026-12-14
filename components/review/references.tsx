@@ -222,6 +222,7 @@ type PanelProps = {
   onAdd: (form: FormData) => Promise<boolean>;
   onDelete: (item: Reference) => void;
   onEdit: (item: Reference, patch: RefPatch) => Promise<boolean>;
+  onDuplicate: (item: Reference, patch: RefPatch) => Promise<boolean>;
   onReorder: (dragged: string, target: string, after: boolean) => void;
 };
 
@@ -229,7 +230,7 @@ export type RefPatch = { title?: string; url?: string; start?: number | null; en
 
 type RefFilter = 'current' | 'common' | 'byVersion';
 
-export function ReferencesPanel({ references, segments, versions, currentVersionId, selectedMotion, canEdit, token, hidden, onToggleHidden, onAdd, onDelete, onEdit, onReorder }: PanelProps) {
+export function ReferencesPanel({ references, segments, versions, currentVersionId, selectedMotion, canEdit, token, hidden, onToggleHidden, onAdd, onDelete, onEdit, onDuplicate, onReorder }: PanelProps) {
   const [mode, setMode] = useState<'url' | 'image' | 'video'>('url');
   const [url, setUrl] = useState('');
   const [title, setTitle] = useState('');
@@ -342,7 +343,8 @@ export function ReferencesPanel({ references, segments, versions, currentVersion
           {canEdit && <button className="btn ghost icon sm" title="삭제" onClick={() => { if (confirm('레퍼런스를 삭제할까요?')) onDelete(item); }}><Trash size={13} /></button>}
         </div>
         {editing === item.id && <RefEditor item={item} versions={versions} segments={segments} currentVersionId={currentVersionId}
-          onCancel={() => setEditing(null)} onSave={async (patch) => { if (await onEdit(item, patch)) setEditing(null); }} />}
+          onCancel={() => setEditing(null)} onSave={async (patch) => { if (await onEdit(item, patch)) setEditing(null); }}
+          onDuplicate={async (patch) => { if (await onDuplicate(item, patch)) setEditing(null); }} />}
       </div>)}
     </div>)}
     {references.length === 0 && <div className="empty"><h3>레퍼런스가 없습니다</h3><span>유튜브 구간, 영상 파일, 포즈 이미지, 참고 링크를 등록하면 영상 옆 패널에 함께 표시됩니다.</span></div>}
@@ -351,9 +353,9 @@ export function ReferencesPanel({ references, segments, versions, currentVersion
 
 const timeText = (seconds: number | null) => seconds === null ? '' : `${Math.floor(seconds / 60)}:${(seconds % 60).toFixed(seconds % 1 ? 1 : 0).padStart(seconds % 1 ? 4 : 2, '0')}`;
 
-function RefEditor({ item, versions, segments, currentVersionId, onCancel, onSave }: {
+function RefEditor({ item, versions, segments, currentVersionId, onCancel, onSave, onDuplicate }: {
   item: Reference; versions: { id: string; number: number }[]; segments: Segment[]; currentVersionId: string | null;
-  onCancel: () => void; onSave: (patch: RefPatch) => Promise<void>;
+  onCancel: () => void; onSave: (patch: RefPatch) => Promise<void>; onDuplicate: (patch: RefPatch) => Promise<void>;
 }) {
   const [title, setTitle] = useState(item.title);
   const [url, setUrl] = useState(item.kind === 'youtube' ? `https://www.youtube.com/watch?v=${item.url}` : item.kind === 'link' ? item.url : '');
@@ -367,12 +369,12 @@ function RefEditor({ item, versions, segments, currentVersionId, onCancel, onSav
   // A segment from an older version may not be in the current list; keep it selectable.
   const knownMotion = !item.motionId || segments.some((segment) => segment.motionId === item.motionId);
 
-  async function save() {
-    const patch: RefPatch = { title, versionId: versionId || null, motionId: motionId || null };
+  async function save(asCopy = false) {
+    const patch: RefPatch = { title: asCopy && title === item.title ? undefined : title, versionId: versionId || null, motionId: motionId || null };
     if (hasUrl) patch.url = url;
     if (hasRange) { patch.start = parseTime(start) ?? 0; patch.end = parseTime(end); }
     setBusy(true);
-    await onSave(patch);
+    await (asCopy ? onDuplicate(patch) : onSave(patch));
     setBusy(false);
   }
 
@@ -394,6 +396,9 @@ function RefEditor({ item, versions, segments, currentVersionId, onCancel, onSav
       {segments.map((segment) => <option key={segment.motionId} value={segment.motionId}>{segment.name}</option>)}
     </select></label>
     <div className="row" style={{ justifyContent: 'flex-end' }}>
+      <button className="btn sm" disabled={busy || !title.trim() || (hasUrl && !url.trim())} onClick={() => void save(true)}
+        title="원본은 그대로 두고, 지금 적은 내용(반복 구간·동작 구간 등)으로 복사본을 하나 더 만듭니다">복제로 저장</button>
+      <span className="spacer" />
       <button className="btn sm" onClick={onCancel}>취소</button>
       <button className="btn primary sm" disabled={busy || !title.trim() || (hasUrl && !url.trim())} onClick={() => void save()}>저장</button>
     </div>
