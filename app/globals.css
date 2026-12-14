@@ -280,6 +280,42 @@ input[type="checkbox"] { accent-color: var(--accent-2); width: 15px; height: 15p
 .camera-menu .muted { font: 11px var(--mono); }
 
 /* Transport */
+/* Independent comparison ranges sit directly under the shot timeline. */
+.cut-panel { flex: none; background: var(--panel); padding: 4px 14px 8px; border-top: 1px solid var(--line-2); font-size: 11px; }
+.cut-head, .cut-row, .cut-fields { display: flex; align-items: center; gap: 8px; }
+.cut-head { color: var(--text-2); white-space: nowrap; }
+.cut-head strong { color: var(--text); font-size: 12px; }
+.cut-head .btn { font-size: 11px; height: 24px; }
+.cut-row { --cut: var(--accent); height: 29px; }
+.cut-row[data-slot="B"] { --cut: #44d2b0; }
+.cut-row[data-slot="C"] { --cut: #e6ac65; }
+.cut-row[data-slot="D"] { --cut: #d593fc; }
+.cut-row b { flex: none; background: color-mix(in srgb, var(--cut) 16%, transparent); color: var(--cut); border-radius: 4px; text-align: center; width: 20px; line-height: 20px; }
+.cut-source { color: var(--text-2); width: clamp(68px, 12%, 148px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cut-lane { position: relative; flex: 1; height: 21px; margin: 0 8px; background: var(--bg); border-radius: 4px; cursor: crosshair; touch-action: none; user-select: none; }
+.cut-lane::before { content: ""; position: absolute; inset: 0; background: repeating-linear-gradient(90deg, var(--line) 0 1px, transparent 1px 10%); }
+.cut-block { position: absolute; inset-block: 1px; border-radius: 3px; background: color-mix(in srgb, var(--cut) 29%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--cut) 65%, transparent); }
+.cut-block:hover { background: color-mix(in srgb, var(--cut) 43%, transparent); }
+.cut-block span { position: absolute; inset-block: -2px; width: 12px; cursor: ew-resize; display: grid; place-items: center; }
+.cut-block span::before { content: ""; height: 18px; width: 5px; border-radius: 2px; background: var(--cut); }
+.cut-block span:hover::before { background: white; }
+.cut-block [data-part="start"] { left: -6px; }
+.cut-block [data-part="end"] { right: -6px; }
+.cut-lane i { position: absolute; inset-block: -1px; width: 2px; margin-left: -1px; background: white; box-shadow: 0 0 2px #000; pointer-events: none; }
+.cut-fields, .cut-length { font: 11px var(--mono); gap: 4px; color: var(--text-2); }
+.cut-fields input { width: 56px; height: 23px; font: 12px var(--mono); background: var(--bg-2); color: var(--text); border: 1px solid var(--line-2); border-radius: 4px; padding: 0 3px; text-align: center; appearance: textfield; }
+.cut-fields input:focus { outline: 1px solid var(--cut); }
+.cut-fields input::-webkit-inner-spin-button { appearance: none; }
+.cut-length { width: 52px; text-align: right; color: var(--cut); }
+@media (max-width: 1100px) {
+  .cut-head strong + span, .cut-length { display: none; }
+}
+@media (max-width: 760px) {
+  .cut-source { display: none; }
+  .cut-panel { padding-inline: 6px; }
+  .cut-fields input { width: 44px; }
+}
+
 .transport { display: flex; align-items: center; gap: 4px; padding: 8px 12px; border-top: 1px solid var(--line); background: var(--bg-2); }
 .transport .play { width: 36px; height: 36px; border-radius: 50%; background: var(--text); color: #0c0d10; border: 0; display: grid; place-items: center; cursor: pointer; margin: 0 6px; }
 .transport .play:hover { background: white; }
@@ -489,6 +525,12 @@ details.hint > summary { cursor: pointer; }
 .import-page { max-width: 720px; margin: 32px auto; padding: 0 16px; display: grid; gap: 16px; }
 .import-card { display: grid; gap: 12px; padding: 20px; }
 .import-card h2 { margin: 0; font-size: 18px; }
+.import-target { display: grid; gap: 12px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.import-target .tabs button[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
+.import-target button:disabled { opacity: .5; cursor: default; }
+.import-target .field { min-width: 0; }
+.import-target input, .import-target select { min-width: 0; width: 100%; }
+.import-target .row .field:last-child { width: 130px; }
 .import-grid { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; align-items: start; }
 .import-result { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 8px; background: rgba(79, 209, 165, .12); color: var(--ok); font-size: 13px; }
 .steps.big { gap: 14px; font-size: 14px; color: var(--text); }

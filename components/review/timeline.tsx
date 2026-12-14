@@ -117,7 +117,7 @@ export function Timeline({ frameCount, frame, onSeek, segments, selectedMotion, 
             return <div key={segment.motionId} className={`seg${selected ? ' selected' : ''}`}
               style={{ left: pct(segment.start), width: `calc(${pct(segment.end - segment.start + 1)} - 2px)`, background: `linear-gradient(180deg, ${color}, ${color}cc)` }}
               onPointerDown={editing ? (event) => beginDrag(event, index, 'move') : undefined}
-              onClick={editing ? undefined : () => { onSelectMotion(selected ? null : segment.motionId); if (!selected) onSeek(segment.start); }}
+              onClick={editing ? undefined : () => onSelectMotion(selected ? null : segment.motionId)}
               title={`${segment.name} · ${rangeLabel(segment)}${editing ? ' · 끌어서 구간 이동' : ''}`}>
               <span>{segment.name}</span>
               <span className="seg-range">{rangeLabel(segment)}</span>

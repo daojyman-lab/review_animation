@@ -178,6 +178,8 @@ function Item({ item, data, active, here, onOpen, carried, originLabel, motionLa
   onToggleDone: (item: Feedback) => void; onDelete: (item: Feedback) => void; onReply: (parentId: string, text: string) => Promise<boolean>;
 }) {
   const replies = repliesOf(data.feedback, item.id);
+  const cameras = data.versions.find((version) => version.id === item.versionId)?.views;
+  const camera = cameras && cameras.length > 1 && cameras.find((view) => item.viewId ? view.id === item.viewId : item.source === 'syncsketch' && view.primary);
   const [replying, setReplying] = useState(false);
   const [value, setValue] = useState('');
   const input = useRef<HTMLInputElement>(null);
@@ -196,6 +198,7 @@ function Item({ item, data, active, here, onOpen, carried, originLabel, motionLa
     <div className="fb-tags">
       {carried && originLabel && <span className="frame-tag origin" title="작성된 버전과 프레임">{originLabel}</span>}
       {!carried && item.frame !== null && <span className="frame-tag">{item.frame}f</span>}
+        {camera && <span className="frame-tag seg-tag">{camera.name}</span>}
       {motionLabel && <span className="frame-tag seg-tag">{carried ? motionLabel : `구간 · ${motionLabel}`}</span>}
       {(item.strokes.length > 0 || item.image) && <span className="frame-tag seg-tag"><Pen size={11} />&nbsp;스케치</span>}
       {item.external && <span className="frame-tag ext">외부</span>}

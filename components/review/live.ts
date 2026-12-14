@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Stroke } from '@/lib/types';
 import { withShare } from '../api';
+import type { CompareCuts } from './compare-ranges';
 import type { LayoutId } from './draw-toolbar';
 
 export type LiveMember = { id: string; name: string; presenter: boolean; guest: boolean };
@@ -18,6 +19,7 @@ export type LiveState = {
   /** Split-screen layout and the extra panes (C, D) beyond the compare pane. Older clients omit these. */
   layout?: LayoutId;
   extra?: LivePane[];
+  cuts?: CompareCuts | null;
   motion: string | null;
   frame: number;
   playing: boolean;

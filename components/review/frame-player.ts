@@ -34,6 +34,9 @@ export class FramePlayer {
     if (this.video === video) return;
     this.stopLoop();
     if (this.video) {
+      // A split pane may be removed or replaced by a reference mid-playback.
+      this.playing = false;
+      this.video.pause();
       this.video.removeEventListener('ended', this.handleEnded);
       this.video.removeEventListener('pause', this.handlePause);
       this.video.removeEventListener('seeked', this.handleSeeked);
@@ -103,7 +106,7 @@ export class FramePlayer {
   };
 
   private handlePause = () => {
-    if (this.playing && this.video && !this.video.ended) {
+    if (this.playing && this.video?.paused && !this.video.ended) {
       // Paused by the browser (e.g. tab hidden): reflect it.
       this.playing = false;
       this.stopLoop();

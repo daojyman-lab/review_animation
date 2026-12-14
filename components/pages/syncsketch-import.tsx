@@ -9,11 +9,13 @@ import { TopBar } from './top-bar';
 type Note = { id: number; type: string; frame: number | null; text: string | null; author: string; sketch: unknown };
 type Payload = { type: 'frame-review-import'; source: 'syncsketch'; url: string; reviewName?: string;
   item: { id: number; name?: string; frames?: number; fps?: number; video?: string[] }; notes: Note[] };
+type ImportVersion = { id: string; number: number; linkedViewId: string | null; views: { id: string; name: string; offset: number }[] };
 type Targets = {
-  projects: { id: string; name: string; works: { id: string; name: string; versions: { id: string; number: number }[] }[] }[];
+  projects: { id: string; name: string; canUpload: boolean; works: { id: string; name: string; versions: ImportVersion[] }[] }[];
   previous: { projectId: string; workId: string; versionId: string | null } | null;
 };
-type Result = { added: number; skipped: number; error: string | null; reviewUrl: string; videoImported: boolean; fpsWarning: number | null };
+type Result = { added: number; skipped: number; error: string | null; reviewUrl: string; videoImported: boolean;
+  versionNumber: number; viewName: string | null; fpsWarning: number | null };
 
 const NEW = '__new__';
 
@@ -25,6 +27,9 @@ export function SyncSketchImport({ user }: { user: { name: string; email: string
   const [projectId, setProjectId] = useState('');
   const [workId, setWorkId] = useState('');
   const [versionId, setVersionId] = useState('');
+  const [addView, setAddView] = useState(false);
+  const [viewName, setViewName] = useState('');
+  const [offset, setOffset] = useState('0');
   const [projectName, setProjectName] = useState('');
   const [workName, setWorkName] = useState('');
   const [busy, setBusy] = useState(false);
@@ -62,7 +67,11 @@ export function SyncSketchImport({ user }: { user: { name: string; email: string
   const itemId = payload?.item.id ?? null;
   useEffect(() => {
     if (!payload) return;
+    let cancelled = false;
+    setTargets(null); setError(null); setAddView(false); setOffset('0');
+    setViewName((payload.item.name ?? '').replace(/\.[a-z0-9]{2,5}$/i, '').slice(0, 40));
     void api<Targets>(`/api/import/syncsketch?item=${payload.item.id}`).then((data) => {
+      if (cancelled) return;
       setTargets(data);
       setProjectName(payload.reviewName || '싱크스케치 리뷰');
       setWorkName(payload.item.name ?? `항목 ${payload.item.id}`);
@@ -74,30 +83,43 @@ export function SyncSketchImport({ user }: { user: { name: string; email: string
       setProjectId(project?.id ?? NEW);
       setWorkId(work?.id ?? NEW);
       setVersionId(version?.id ?? NEW);
-    }).catch((reason: Error) => setError(reason.message));
+    }).catch((reason: Error) => { if (!cancelled) setError(reason.message); });
+    return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [itemId]);
 
   const project = targets?.projects.find((p) => p.id === projectId);
-  const ready = (projectId !== NEW || projectName.trim()) && (workId !== NEW || workName.trim()) && (workId === NEW || !!versionId)
-    && (!(workId === NEW || versionId === NEW) || !!payload?.item.video?.length);
   const work = project?.works.find((w) => w.id === workId);
+  const version = work?.versions.find((v) => v.id === versionId);
+  const linked = version?.views.find((v) => v.id === version.linkedViewId);
+  const needsVideo = versionId === NEW || addView;
+  const invalidOffset = !offset.trim() || !Number.isInteger(Number(offset)) || Number(offset) < 0 || Number(offset) > 1800;
+  const duplicate = version?.views.some((v) => v.name.toLowerCase() === viewName.trim().toLowerCase());
+  const problem = needsVideo && project && !project.canUpload ? '이 프로젝트에는 영상 업로드 권한이 없습니다. 기존 버전에 피드백만 가져올 수 있어요.'
+    : needsVideo && !payload?.item.video?.length ? '영상 주소를 찾지 못했습니다. 싱크스케치에서 영상을 재생한 뒤 다시 보내거나 기존 버전에 피드백만 가져오세요.'
+    : addView && linked ? `이미 “${linked.name}” 시점에 연결된 영상입니다. 피드백만 가져오세요.`
+    : addView && duplicate ? '이미 등록된 시점 이름입니다. 다른 이름을 입력해 주세요.'
+    : addView && invalidOffset ? '시작 프레임은 0~1800 사이의 정수로 입력해 주세요.' : null;
+  const ready = !!targets && !problem && (project || projectName.trim()) && (work || workName.trim())
+    && (versionId === NEW || !!version) && (!addView || !!viewName.trim());
   const counts = useMemo(() => payload ? {
     comments: payload.notes.filter((note) => note.type !== 'sketch' && note.text?.trim()).length,
     sketches: payload.notes.filter((note) => note.type === 'sketch').length,
   } : null, [payload]);
 
   async function run() {
-    if (!payload || !ready) return;
+    if (!payload || !ready || busy) return;
     setBusy(true); setError(null);
     const target = {
       ...(projectId === NEW ? { newProjectName: projectName } : { projectId }),
       ...(workId === NEW ? { newWorkName: workName } : { workId }),
       versionId: workId === NEW ? NEW : versionId,
+      ...(addView ? { newView: { name: viewName.trim(), offset: Number(offset) } } : {}),
     };
     try {
       const done = await api<Result>('/api/import/syncsketch', { method: 'POST', json: { ...target, payload } });
       setResult(done);
+      setAddView(false);
       // Later clicks on this page add to the same place instead of making another project.
       const refreshed = await api<Targets>(`/api/import/syncsketch?item=${payload.item.id}`);
       setTargets(refreshed);
@@ -126,10 +148,11 @@ export function SyncSketchImport({ user }: { user: { name: string; email: string
         <div className="row"><span className="sync-badge syncsketch">싱크스케치</span><h2 style={{ margin: 0 }}>{payload.item.name ?? `항목 ${payload.item.id}`}</h2></div>
         <p className="hint" style={{ margin: 0 }}>코멘트 {counts!.comments}개 · 스케치 {counts!.sketches}개</p>
         {!targets && !error && <span className="hint">작업 목록을 불러오는 중…</span>}
-        {targets && <div className="import-grid">
+        {targets && <fieldset className="import-target" disabled={busy} onChange={() => { setResult(null); setError(null); }}>
+        <div className="import-grid">
           <label className="field"><span>프로젝트</span>
             <select className="select" value={projectId} onChange={(event) => {
-              setProjectId(event.target.value); setWorkId(NEW); setVersionId(NEW);
+              setProjectId(event.target.value); setWorkId(NEW); setVersionId(NEW); setAddView(false);
             }}>
               <option value={NEW}>+ 새 프로젝트 만들기</option>
               {targets.projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
@@ -137,31 +160,52 @@ export function SyncSketchImport({ user }: { user: { name: string; email: string
             {projectId === NEW && <input className="input" value={projectName} onChange={(event) => setProjectName(event.target.value)} placeholder="새 프로젝트 이름" />}</label>
           <label className="field"><span>작업</span>
             <select className="select" value={workId} onChange={(event) => {
-              setWorkId(event.target.value); setVersionId(NEW);
+              const chosen = project?.works.find((w) => w.id === event.target.value);
+              setWorkId(event.target.value); setAddView(false);
+              setVersionId(project?.canUpload ? NEW : chosen?.versions.at(-1)?.id ?? NEW);
             }}>
               <option value={NEW}>+ 새 작업 만들기</option>
               {project?.works.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
             </select>
             {workId === NEW && <input className="input" value={workName} onChange={(event) => setWorkName(event.target.value)} placeholder="새 작업 이름" />}</label>
           <label className="field"><span>버전</span>
-            <select className="select" value={workId === NEW ? NEW : versionId} disabled={workId === NEW} onChange={(event) => setVersionId(event.target.value)}>
+            <select className="select" value={workId === NEW ? NEW : versionId} disabled={workId === NEW} onChange={(event) => {
+              setVersionId(event.target.value); if (event.target.value === NEW) setAddView(false);
+            }}>
               <option value={NEW}>{work?.versions.length ? `+ 새 버전 V${(work.versions.at(-1)?.number ?? 0) + 1}` : '+ V1'} (영상 가져오기)</option>
-              {work && [...work.versions].reverse().map((v) => <option key={v.id} value={v.id}>V{v.number} (피드백만)</option>)}
+              {work && [...work.versions].reverse().map((v) => <option key={v.id} value={v.id}>V{v.number} · 시점 {v.views.length}개</option>)}
             </select></label>
+        </div>
+        {!!work?.versions.length && <div className="tabs" role="group" aria-label="가져오기 방식">
+          {(['새 버전', '기존 버전에 시점 추가', '피드백만'] as const).map((label, index) =>
+            <button key={label} type="button" aria-pressed={index === (versionId === NEW ? 0 : addView ? 1 : 2)}
+              disabled={index !== 2 && !project?.canUpload} onClick={() => {
+                setResult(null); setError(null); setAddView(index === 1);
+                setVersionId(index === 0 ? NEW : version?.id ?? work.versions.at(-1)!.id);
+              }}>{label}</button>)}
         </div>}
-        <p className="hint" style={{ margin: 0 }}>{(workId === NEW || versionId === NEW)
-          ? payload.item.video?.length ? '싱크스케치 영상을 내려받아 새 버전으로 넣고, 피드백을 그 버전에 붙입니다. 영상 크기에 따라 시간이 걸릴 수 있어요.'
-            : '이 영상의 파일 주소를 찾지 못했습니다. 싱크스케치에서 영상을 재생한 뒤 버튼을 다시 누르거나, 기존 버전을 골라 피드백만 가져오세요.'
-          : '고른 버전에 피드백만 붙입니다.'}</p>
-        <p className="hint" style={{ margin: 0 }}>싱크스케치의 Frame 0010은 여기서 9f입니다 (이 앱은 0부터 셉니다). 같은 그림의 같은 장면에 붙습니다.</p>
+        {addView && version && <>
+          <div className="row">
+            <label className="field" style={{ flex: 1 }}><span>새 시점 이름</span>
+              <input className="input" maxLength={40} placeholder="측면, 후면…" value={viewName} onChange={(event) => setViewName(event.target.value)} /></label>
+            <label className="field"><span>시작 프레임</span>
+              <input className="input mono" type="number" min={0} max={1800} value={offset} onChange={(event) => setOffset(event.target.value)} /></label>
+          </div>
+          <span className="hint">V{version.number}에 있는 시점 · {version.views.map((v) => v.name).join(', ')}</span>
+        </>}
+        <p className="hint" style={{ margin: 0, color: problem ? 'var(--warn)' : undefined }}>{problem ?? (addView
+          ? `기존 영상은 그대로 두고 V${version?.number}에 새 시점과 피드백을 추가합니다. 싱크스케치 Frame 0010은 이 작업의 ${Number(offset) + 9}f입니다.`
+          : version ? `V${version.number}의 ${linked?.name ?? version.views[0]?.name ?? '기본 시점'}에 피드백만 가져옵니다. 싱크스케치 Frame 0010은 ${(linked?.offset ?? 0) + 9}f입니다.`
+          : '싱크스케치 영상과 피드백으로 새 버전을 만듭니다. 싱크스케치 Frame 0010은 여기서 9f입니다.')}</p>
+        </fieldset>}
         {error && <div className="hint" style={{ color: 'var(--danger)' }}>{error}</div>}
         {result && <div className="import-result">
-          <I.Check size={16} /><span>{result.videoImported ? '영상과 ' : ''}새 피드백 {result.added}개를 가져왔습니다.{result.skipped ? ` (빈 노트 ${result.skipped}개 건너뜀)` : ''}</span>
+          <I.Check size={16} /><span>V{result.versionNumber}{result.viewName && ` · ${result.viewName}`} {result.videoImported ? result.viewName ? '시점 추가 완료 · ' : '영상 추가 완료 · ' : '· '}새 피드백 {result.added}개{result.skipped ? ` (노트 ${result.skipped}개 건너뜀)` : ''}</span>
           <span className="spacer" /><a className="btn sm" href={result.reviewUrl}>리뷰 화면에서 보기</a>
         </div>}
         {result?.fpsWarning && <div className="hint" style={{ color: 'var(--warn)' }}>이 영상은 {result.fpsWarning}fps입니다. 이 앱은 30fps 기준이라 프레임 번호가 어긋날 수 있어요.</div>}
         <div className="row"><span className="spacer" />
-          <button className="btn primary" disabled={busy || !ready} onClick={() => void run()}>{busy ? '가져오는 중…' : result ? '새 노트 다시 가져오기' : '가져오기'}</button></div>
+          <button className="btn primary" disabled={busy || !ready} onClick={() => void run()}>{busy ? '가져오는 중…' : result ? '새 노트 다시 가져오기' : addView ? `V${version?.number}에 시점 추가` : '가져오기'}</button></div>
       </section>}
 
       {payload && <details className="hint import-card"><summary>북마크 버튼을 다시 설치하려면</summary><div style={{ marginTop: 8 }}>{bookmark}</div></details>}

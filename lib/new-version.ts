@@ -2,6 +2,13 @@ import { all, get, id as newId, now, run, tx } from './db';
 
 type Media = { frameCount: number; width: number; height: number; hasThumb: boolean };
 
+/** Append a camera without touching the primary view, version or motion segments. */
+export function insertExtraView(versionId: string, viewId: string, media: Media, name: string, offset: number) {
+  run(`INSERT INTO views (id, version_id, name, frame_count, width, height, frame_offset, is_primary, has_thumb, sort, created_at)
+       SELECT ?, ?, ?, ?, ?, ?, ?, 0, ?, COALESCE(MAX(sort), 0) + 1, ? FROM views WHERE version_id = ?`,
+    viewId, versionId, name, media.frameCount, media.width, media.height, offset, media.hasThumb ? 1 : 0, now(), versionId);
+}
+
 /**
  * Add the next version of a work with one primary view. The previous version's motion
  * segments carry forward so the uploader only adjusts what changed.

@@ -1,14 +1,20 @@
 'use client';
 
 import { useEffect, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
-import type { Reference, Segment } from '@/lib/types';
+import { FPS as REF_FPS, type Reference, type Segment } from '@/lib/types';
+import { alignedFrame, type FrameRange } from './compare-ranges';
 import { withShare } from '../api';
 import { External, Film, Globe, Image as ImageIcon, Pen, Trash, X, Youtube } from '../icons';
 
 declare global {
   interface Window { YT?: { Player: new (el: HTMLElement, options: object) => YTPlayer }; onYouTubeIframeAPIReady?: () => void }
 }
-type YTPlayer = { getCurrentTime(): number; seekTo(seconds: number, allow: boolean): void; playVideo(): void; destroy(): void; mute(): void };
+type YTPlayer = {
+  getCurrentTime(): number; getDuration(): number; getPlayerState(): number;
+  seekTo(seconds: number, allow: boolean): void; setPlaybackRate(rate: number): void;
+  playVideo(): void; pauseVideo(): void; destroy(): void; mute(): void;
+};
+type ClipOptions = { start: number | null; end: number | null; sync?: RefSync | null; onDuration?: (seconds: number) => void };
 
 let apiPromise: Promise<void> | null = null;
 function loadYouTube(): Promise<void> {
@@ -26,13 +32,47 @@ function loadYouTube(): Promise<void> {
 }
 
 /** YouTube embed that repeats only the chosen start–end range. */
-export function YouTubeLoop({ videoId, start, end }: { videoId: string; start: number | null; end: number | null }) {
+export function YouTubeLoop({ videoId, start, end, sync, onDuration }: ClipOptions & { videoId: string }) {
   const host = useRef<HTMLDivElement>(null);
+  // The iframe is long-lived. Never rebuild it when a playhead moves.
+  const latest = useRef({ sync, onDuration });
+  latest.current = { sync, onDuration };
   useEffect(() => {
     let player: YTPlayer | null = null;
     let timer = 0;
     let cancelled = false;
     const from = start ?? 0;
+    let duration = 0;
+    let lastRate = 1;
+    let lastTarget = -1;
+    let wasPlaying = false;
+    const update = () => {
+      if (!player || cancelled) return;
+      const { sync, onDuration } = latest.current;
+      if (onDuration && !duration) {
+        duration = player.getDuration();
+        if (duration > 0) onDuration(duration);
+      }
+      const rate = sync?.rate ?? 1;
+      if (rate !== lastRate) { player.setPlaybackRate(rate); lastRate = rate; }
+      const time = player.getCurrentTime();
+      if (!sync?.range) {
+        lastTarget = -1;
+        if (end !== null && time >= end) player.seekTo(from, true);
+        return;
+      }
+      const target = alignedFrame(sync.frame, sync.base, sync.range);
+      const running = sync.playing && target < sync.range.end;
+      const seconds = (target + 0.5) / REF_FPS;
+      const state = player.getPlayerState();
+      if (!running && state !== 2) player.pauseVideo();
+      if (target < lastTarget || (running ? Math.abs(time - seconds) > 0.25 : wasPlaying || target !== lastTarget)) {
+        player.seekTo(seconds, true);
+      }
+      if (running && state !== 1 && state !== 3) player.playVideo();
+      lastTarget = target;
+      wasPlaying = running;
+    };
     void loadYouTube().then(() => {
       if (cancelled || !host.current || !window.YT) return;
       const mount = document.createElement('div');
@@ -41,24 +81,23 @@ export function YouTubeLoop({ videoId, start, end }: { videoId: string; start: n
         videoId, width: '100%', height: '100%',
         playerVars: { start: Math.floor(from), rel: 0, modestbranding: 1, playsinline: 1, mute: 1 },
         events: {
-          onReady: () => { player?.mute(); },
-          onStateChange: (event: { data: number }) => { if (event.data === 0) { player?.seekTo(from, true); player?.playVideo(); } },
+          onReady: () => {
+            if (cancelled) return;
+            player?.mute();
+            update();
+            timer = window.setInterval(update, 100);
+          },
+          onStateChange: (event: { data: number }) => { if (event.data === 0 && !latest.current.sync) { player?.seekTo(from, true); player?.playVideo(); } },
         },
       });
-      timer = window.setInterval(() => {
-        if (!player || end === null) return;
-        try { if (player.getCurrentTime() >= end) player.seekTo(from, true); } catch { /* not ready */ }
-      }, 120);
     });
     return () => { cancelled = true; clearInterval(timer); player?.destroy(); if (host.current) host.current.innerHTML = ''; };
   }, [videoId, start, end]);
   return <div className="yt" ref={host} />;
 }
 
-const REF_FPS = 30;
-
 /** Follow the review's playhead: `frame` of the main video, counted from `base` (the selected motion's first frame). */
-export type RefSync = { frame: number; base: number; playing: boolean; rate: number };
+export type RefSync = { frame: number; base: number; playing: boolean; rate: number; range?: FrameRange };
 
 /** First and last 30fps frame of a clip's loop range. */
 function loopFrames(from: number, end: number | null, duration: number) {
@@ -77,25 +116,26 @@ export function syncedRefFrame(sync: Pick<RefSync, 'frame' | 'base'>, first: num
  * Uploaded reference clip: muted, loops the chosen range, slow-motion speeds and frame-by-frame stepping.
  * With `sync` it stops running on its own and follows the main playhead frame by frame instead.
  */
-export function VideoLoop({ src, start, end, sync = null }: { src: string; start: number | null; end: number | null; sync?: RefSync | null }) {
+export function VideoLoop({ src, start, end, sync = null, onDuration }: ClipOptions & { src: string }) {
   const video = useRef<HTMLVideoElement>(null);
   const [rate, setRate] = useState(1);
   const [paused, setPaused] = useState(false);
   const [frame, setFrame] = useState(0);
   const [ready, setReady] = useState(false);
   const synced = !!sync;
+  const comparing = !!sync?.range;
   const from = start ?? 0;
   useEffect(() => {
     const el = video.current;
     if (!el) return;
     let raf = 0;
     const tick = () => {
-      if (end !== null && !el.paused && el.currentTime >= end) el.currentTime = from;
+      if (!comparing && end !== null && !el.paused && el.currentTime >= end) el.currentTime = from;
       setFrame(Math.floor(el.currentTime * REF_FPS + 1e-3));
       raf = requestAnimationFrame(tick);
     };
     const onMeta = () => { if (from > 0) el.currentTime = from; setReady(true); };
-    const onEnded = () => { el.currentTime = from; if (!synced) void el.play().catch(() => undefined); };
+    const onEnded = () => { if (comparing) return; el.currentTime = from; if (!synced) void el.play().catch(() => undefined); };
     const sync = () => setPaused(el.paused);
     setReady(el.readyState >= 1);
     el.addEventListener('loadedmetadata', onMeta);
@@ -108,7 +148,7 @@ export function VideoLoop({ src, start, end, sync = null }: { src: string; start
       el.removeEventListener('loadedmetadata', onMeta); el.removeEventListener('ended', onEnded);
       el.removeEventListener('play', sync); el.removeEventListener('pause', sync);
     };
-  }, [src, from, end, synced]);
+  }, [src, from, end, synced, comparing]);
   useEffect(() => { if (video.current) video.current.playbackRate = sync ? sync.rate : rate; }, [rate, sync?.rate]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Synced: line the clip up with the main playhead. While playing, only correct drift so playback stays smooth.
@@ -116,17 +156,18 @@ export function VideoLoop({ src, start, end, sync = null }: { src: string; start
     const el = video.current;
     if (!el || !sync || !ready) return;
     const { first, last } = loopFrames(from, end, el.duration);
-    const target = syncedRefFrame(sync, first, last);
+    const target = sync.range ? alignedFrame(sync.frame, sync.base, sync.range) : syncedRefFrame(sync, first, last);
     const time = (target + 0.5) / REF_FPS;
-    if (sync.playing) {
-      if (Math.abs(el.currentTime - time) > 4 / REF_FPS) el.currentTime = time;
+    if (sync.playing && (!sync.range || target < sync.range.end)) {
+      const restart = sync.range && (target === sync.range.start || el.currentTime * REF_FPS >= sync.range.end + 1);
+      if (restart || Math.abs(el.currentTime - time) > (sync.range ? 2 : 4) / REF_FPS) el.currentTime = time;
       if (el.paused) void el.play().catch(() => undefined);
     } else {
       if (!el.paused) el.pause();
       if (Math.floor(el.currentTime * REF_FPS + 1e-3) !== target) el.currentTime = time;
       setFrame(target);
     }
-  }, [sync?.frame, sync?.base, sync?.playing, ready, from, end]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [sync?.frame, sync?.base, sync?.playing, sync?.range?.start, sync?.range?.end, ready, from, end]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const step = (delta: number) => {
     const el = video.current;
@@ -157,7 +198,8 @@ export function VideoLoop({ src, start, end, sync = null }: { src: string; start
   };
 
   return <div className={`ref-video${synced ? ' synced' : ''}`} tabIndex={synced ? -1 : 0} onKeyDown={onKey}>
-    <video ref={video} src={src} muted autoPlay={!synced} playsInline preload="auto" onClick={toggle} />
+    <video ref={video} src={src} muted autoPlay={!synced} playsInline preload="auto" onClick={toggle}
+      onLoadedMetadata={(e) => onDuration?.(e.currentTarget.duration)} />
     {!synced && <div className="ref-video-speed">{[0.25, 0.5, 1].map((value) =>
       <button key={value} className={`btn sm${rate === value ? ' active' : ''}`} onClick={() => setRate(value)}>{value}x</button>)}
     </div>}
@@ -168,19 +210,23 @@ export function VideoLoop({ src, start, end, sync = null }: { src: string; start
         <button className="btn sm" title="다음 프레임 (. 또는 →)" aria-label="다음 프레임" onClick={() => step(1)}>1f ▶︎</button>
       </>}
       <span className="spacer" />
-      <span className="mono">F {frame + 1}</span>
+      <span className="mono">{comparing ? frame + 'f' : 'F ' + (frame + 1)}</span>
     </div>
   </div>;
 }
 
 /** A reference filling one split-screen pane, with the pane's own controls in the top-left label. */
-export function RefPane({ item, token, label, sync, style }: { item: Reference; token: string | null; label: ReactNode; sync: RefSync | null; style?: CSSProperties }) {
+export function RefPane({ item, token, label, sync, style, onDuration }: {
+  item: Reference; token: string | null; label: ReactNode; sync: RefSync | null; style?: CSSProperties;
+  onDuration: (id: string, seconds: number) => void;
+}) {
+  const metadata = (seconds: number) => onDuration(item.id, seconds);
   return <div className="viewport ref-pane" style={style}>
     <div className="viewport-label">{label}</div>
     <div className="ref-pane-body">
-      {item.kind === 'youtube' && <YouTubeLoop videoId={item.url} start={item.start} end={item.end} />}
+      {item.kind === 'youtube' && <YouTubeLoop key={item.id} videoId={item.url} start={item.start} end={item.end} sync={sync} onDuration={metadata} />}
       {item.kind === 'image' && <img src={withShare(item.url, token)} alt={item.title} />}
-      {item.kind === 'video' && <VideoLoop src={withShare(item.url, token)} start={item.start} end={item.end} sync={sync} />}
+      {item.kind === 'video' && <VideoLoop key={item.id} src={withShare(item.url, token)} start={item.start} end={item.end} sync={sync} onDuration={metadata} />}
       {item.kind === 'link' && (item.embeddable
         ? <iframe src={item.url} title={item.title} sandbox="allow-scripts allow-same-origin allow-popups" />
         : <div className="empty"><span>이 페이지는 다른 사이트 안에 표시하는 것을 막고 있습니다.</span>

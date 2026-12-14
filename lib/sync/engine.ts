@@ -35,7 +35,7 @@ function pickVersion(versions: VersionInfo[], number: number | null): VersionInf
   return (number !== null ? versions.find((version) => version.number === number) : undefined) ?? versions[versions.length - 1];
 }
 
-function clampFrame(frame: number | null, version: VersionInfo): number | null {
+function clampFrame(frame: number | null, version: Pick<VersionInfo, 'frameCount'>): number | null {
   if (frame === null || !Number.isFinite(frame)) return null;
   const last = Math.max(0, version.frameCount - 1);
   return Math.min(Math.max(0, Math.round(frame)), version.frameCount > 0 ? last : Math.round(frame));
@@ -56,13 +56,13 @@ function remember(source: SyncSource, externalId: string, linkId: string, feedba
     source, externalId, linkId, feedbackId, text, now());
 }
 
-type NewFeedback = { versionId: string; frame: number | null; parentId: string | null; text: string; strokes: Stroke[]; author: string; source: SyncSource; createdAt: number };
+type NewFeedback = { versionId: string; viewId?: string | null; frame: number | null; parentId: string | null; text: string; strokes: Stroke[]; author: string; source: SyncSource; createdAt: number };
 
 function insertFeedback(input: NewFeedback): string {
   const feedbackId = newId('fb_');
   run(`INSERT INTO feedback (id, version_id, view_id, frame, motion_id, parent_id, text, strokes, author_id, guest_name, source, created_at)
-       VALUES (?, ?, NULL, ?, ?, ?, ?, ?, NULL, ?, ?, ?)`,
-  feedbackId, input.versionId, input.parentId ? null : input.frame, input.parentId ? null : motionAt(input.versionId, input.frame), input.parentId,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)`,
+  feedbackId, input.versionId, input.viewId ?? null, input.parentId ? null : input.frame, input.parentId ? null : motionAt(input.versionId, input.frame), input.parentId,
   input.text.slice(0, 4000), JSON.stringify(input.strokes), input.author.slice(0, 40), input.source, input.createdAt);
   return feedbackId;
 }
@@ -115,24 +115,28 @@ async function saveSketch(url: string): Promise<string | null> {
  * logged-in SyncSketch page) into a version. Notes already imported are skipped; edited
  * comment text is updated.
  */
-export async function importSyncSketch(linkId: string, versionId: string, payload: SyncSketchPayload): Promise<Omit<SyncResult, 'linkId'>> {
+export async function importSyncSketch(linkId: string, versionId: string, payload: SyncSketchPayload,
+  camera?: { id: string; offset: number; frameCount: number } | null): Promise<Omit<SyncResult, 'linkId'>> {
   const version = versionsOf(get<{ work_id: string }>('SELECT work_id FROM versions WHERE id = ?', versionId)!.work_id).find((item) => item.id === versionId)!;
   const canvas = payload.canvas && payload.canvas.width > 0 && payload.canvas.height > 0 ? payload.canvas
     : payload.item.width && payload.item.height ? { width: payload.item.width, height: payload.item.height } : null;
   const notes = [...payload.notes].sort((a, b) => parseTime(a.created) - parseTime(b.created));
   const projectId = get<{ project_id: string }>('SELECT project_id FROM sync_links WHERE id = ?', linkId)!.project_id;
-  // Imports made before notes were kept per project used the bare note id.
-  const imported = (noteId: number) => alreadyImported('syncsketch', `${projectId}:${noteId}`)
-    ?? get<{ feedback_id: string | null; text: string | null }>(
+  const viewId = camera?.id ?? null;
+  const offset = camera?.offset ?? 0;
+  const scope = camera ? `${projectId}:${camera.id}` : projectId;
+  // Keep legacy note ids on the primary view only. Other cameras have their own drawings and threads.
+  const imported = (noteId: number) => alreadyImported('syncsketch', `${scope}:${noteId}`)
+    ?? (camera ? undefined : get<{ feedback_id: string | null; text: string | null }>(
       "SELECT i.feedback_id, i.text FROM sync_imports i JOIN sync_links l ON l.id = i.link_id WHERE i.source = 'syncsketch' AND i.external_id = ? AND l.project_id = ?",
-      String(noteId), projectId);
+      String(noteId), projectId));
   let added = 0;
   let skipped = 0;
   // SyncSketch saves a drawing and the comment written for it as two notes on the same frame; join them back.
   const openSketches: { feedbackId: string; frame: number | null; author: string }[] = [];
   for (const note of notes) {
     // Each project keeps its own copy, so the same notes can also go into another project.
-    const externalId = `${projectId}:${note.id}`;
+    const externalId = `${scope}:${note.id}`;
     const text = (note.text ?? '').trim();
     const previous = imported(note.id);
     if (previous) {
@@ -143,7 +147,8 @@ export async function importSyncSketch(linkId: string, versionId: string, payloa
       continue;
     }
     const author = note.author?.trim() || '싱크스케치';
-    const frame = clampFrame(typeof note.frame === 'number' ? note.frame : null, version);
+    const local = clampFrame(note.frame, camera ?? version);
+    const frame = local === null ? null : local + offset;
     const parentId = note.parentId ? threadRoot(imported(note.parentId)?.feedback_id ?? null) : null;
 
     if (note.type === 'sketch') {
@@ -151,9 +156,9 @@ export async function importSyncSketch(linkId: string, versionId: string, payloa
       const file = note.sketch && canvas && box ? await saveSketch(note.sketch.url) : null;
       if (!file || !box || !canvas) { remember('syncsketch', externalId, linkId, null, null); skipped++; continue; }
       const image = { file, x: box.x / canvas.width, y: box.y / canvas.height, w: box.width / canvas.width, h: box.height / canvas.height };
-      const feedbackId = insertFeedback({ versionId, frame: frame ?? 0, parentId: null, text: '', strokes: [], author, source: 'syncsketch', createdAt: parseTime(note.created) });
+      const feedbackId = insertFeedback({ versionId, viewId, frame: frame ?? offset, parentId: null, text: '', strokes: [], author, source: 'syncsketch', createdAt: parseTime(note.created) });
       run('UPDATE feedback SET image = ? WHERE id = ?', JSON.stringify(image), feedbackId);
-      openSketches.push({ feedbackId, frame: frame ?? 0, author });
+      openSketches.push({ feedbackId, frame: frame ?? offset, author });
       remember('syncsketch', externalId, linkId, feedbackId, null);
       added++;
       continue;
@@ -166,10 +171,10 @@ export async function importSyncSketch(linkId: string, versionId: string, payloa
         ?? openSketches.find((sketch) => sketch.frame === frame && loose(sketch.author))
         ?? (() => {
           // A sketch imported on an earlier click that still has no words.
-          const row = get<{ id: string }>(`SELECT f.id FROM feedback f WHERE f.version_id = ? AND f.frame IS ? AND f.guest_name = ? AND f.source = 'syncsketch'
-            AND f.image IS NOT NULL AND f.text = '' AND f.parent_id IS NULL ORDER BY f.created_at DESC LIMIT 1`, versionId, frame, author.slice(0, 40))
-            ?? get<{ id: string }>(`SELECT f.id FROM feedback f WHERE f.version_id = ? AND f.frame IS ? AND f.guest_name IN ('public', '싱크스케치') AND f.source = 'syncsketch'
-            AND f.image IS NOT NULL AND f.text = '' AND f.parent_id IS NULL ORDER BY f.created_at DESC LIMIT 1`, versionId, frame);
+          const row = get<{ id: string }>(`SELECT f.id FROM feedback f WHERE f.version_id = ? AND f.view_id IS ? AND f.frame IS ?
+            AND f.guest_name IN (?, 'public', '싱크스케치') AND f.source = 'syncsketch'
+            AND f.image IS NOT NULL AND f.text = '' AND f.parent_id IS NULL
+            ORDER BY (f.guest_name = ?) DESC, f.created_at DESC LIMIT 1`, versionId, viewId, frame, author.slice(0, 40), author.slice(0, 40));
           return row ? { feedbackId: row.id, frame, author } : undefined;
         })();
       if (partner) {
@@ -180,7 +185,7 @@ export async function importSyncSketch(linkId: string, versionId: string, payloa
         continue;
       }
     }
-    const feedbackId = insertFeedback({ versionId, frame, parentId, text, strokes: [], author, source: 'syncsketch', createdAt: parseTime(note.created) });
+    const feedbackId = insertFeedback({ versionId, viewId, frame, parentId, text, strokes: [], author, source: 'syncsketch', createdAt: parseTime(note.created) });
     remember('syncsketch', externalId, linkId, feedbackId, text);
     added++;
   }
