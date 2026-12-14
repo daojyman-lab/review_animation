@@ -53,7 +53,7 @@ export const POST = handler<{ id: string }>(async (request, { id }) => {
       if (!get('SELECT 1 FROM views WHERE id = ? AND version_id = ?', input.viewId, id)) fail(400, '시점을 찾을 수 없습니다.');
       viewId = input.viewId;
     }
-    if (frame === null && motionId === null) fail(400, '프레임이나 구간을 선택해 주세요.');
+    // frame and motionId both null = feedback on the whole version.
   }
   const feedbackId = newId('fb_');
   run(`INSERT INTO feedback (id, version_id, view_id, frame, motion_id, parent_id, text, strokes, author_id, guest_name, created_at)

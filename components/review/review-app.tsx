@@ -65,7 +65,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
   const [pathEdit, setPathEdit] = useState<TrajectoryEdit | null>(null);
   const [advance, setAdvance] = useState(1);
   const [savingPath, setSavingPath] = useState(false);
-  const [menu, setMenu] = useState<'more' | 'status' | 'compare' | 'live' | 'layout' | null>(null);
+  const [menu, setMenu] = useState<'more' | 'status' | 'compare' | 'live' | 'layout' | 'version' | null>(null);
   const [dockOpen, setDockOpen] = useState(true);
   const [refHidden, setRefHidden] = useState<Set<string>>(new Set());
   const [refShown, setRefShown] = useState<Set<string>>(new Set());
@@ -396,6 +396,8 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
     const targetFrame = item.frame ?? anchorSegment?.start ?? 0;
     if (item.frame === null && item.motionId) setSelectedMotion(anchorSegment?.motionId ?? null);
     else if (selectedSegment && (targetFrame < selectedSegment.start || targetFrame > selectedSegment.end)) setSelectedMotion(null);
+    // Whole-version feedback has no frame to jump to: stay where we are.
+    if (item.frame === null && !item.motionId && target.id === version?.id) return;
     if (target.id !== version?.id) {
       setEditSegments(null);
       setCompare(null);
@@ -441,7 +443,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
   }
 
   // ----- feedback actions -----
-  async function submitFeedback(input: { text: string; scope: 'frame' | 'motion'; parentId?: string }, nameOverride?: string): Promise<boolean> {
+  async function submitFeedback(input: { text: string; scope: 'frame' | 'motion' | 'version'; parentId?: string }, nameOverride?: string): Promise<boolean> {
     if (!version || !view) return false;
     const guest = nameOverride ?? guestName;
     if (shareToken && !guest) {
@@ -454,9 +456,11 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
     const here = segmentAt(segments, frame);
     const ok = await act(() => api(withShare(`/api/versions/${version.id}/feedback`, shareToken), { method: 'POST', json: input.parentId
       ? { text: input.text, parentId: input.parentId, guestName: guest }
-      : { text: input.text, frame: input.scope === 'frame' ? frame : null, motionId: here?.motionId ?? null, viewId: view.id, strokes: pending, guestName: guest } }));
+      : input.scope === 'version'
+        ? { text: input.text, frame: null, motionId: null, viewId: null, strokes: [], guestName: guest }
+        : { text: input.text, frame: input.scope === 'frame' ? frame : null, motionId: here?.motionId ?? null, viewId: view.id, strokes: pending, guestName: guest } }));
     if (ok === undefined) return false;
-    if (!input.parentId) { setPending([]); setRedo([]); setDrawing(false); }
+    if (!input.parentId && input.scope !== 'version') { setPending([]); setRedo([]); setDrawing(false); }
     await load(guest ?? null); live.notifyChanged();
     return true;
   }
@@ -704,16 +708,28 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
       {perms.member && <><span>{data.project.name}</span>{data.work.folderPath.map((name, index) => <span key={index} className="row" style={{ gap: 6 }}><I.ChevronRight size={12} />{name}</span>)}<I.ChevronRight size={12} /></>}
       <strong>{data.work.name}</strong>
     </div>}
-    {data.versions.length > 0 && <div className="version-tabs" role="tablist" aria-label="버전">
-      {data.versions.map((v) => <button key={v.id} role="tab" aria-selected={v.id === version?.id}
-        className={`version-tab${v.id === version?.id ? ' active' : ''}${compareVersion?.id === v.id && !sameVersionCompare ? ' compare' : ''}`}
-        title={`${v.published ? STATUS_LABEL[v.status] : '초안'} · Shift+클릭으로 비교`}
-        onClick={(event) => {
-          if (event.shiftKey && v.id !== version?.id) { userMove(); setCompare({ versionId: v.id, viewId: null }); setEditSegments(null); }
-          else switchVersion(v.id);
-        }}>
-        <span className={`dot ${v.published ? v.status : 'draft'}`} />V{v.number}
-      </button>)}
+    {data.versions.length > 0 && <div className="rel" onClick={(event) => event.stopPropagation()}>
+      <button className={`version-pick${menu === 'version' ? ' open' : ''}`} aria-haspopup="listbox" aria-expanded={menu === 'version'} aria-label="버전 선택"
+        onClick={() => setMenu(menu === 'version' ? null : 'version')}>
+        {version ? <><span className={`dot ${version.published ? version.status : 'draft'}`} />V{version.number}</> : '버전'}
+        <span className="muted" style={{ fontWeight: 500 }}>/ {data.versions.length}</span>
+        <I.ChevronDown size={12} />
+      </button>
+      {menu === 'version' && <div className="menu version-menu" role="listbox" style={{ left: 0, top: 36 }}>
+        {[...data.versions].sort((a, b) => b.number - a.number).map((v) => <button key={v.id} role="option" aria-selected={v.id === version?.id}
+          className={`${v.id === version?.id ? 'current' : ''}${compareVersion?.id === v.id && !sameVersionCompare ? ' compare' : ''}`}
+          title={`${v.published ? STATUS_LABEL[v.status] : '초안'} · Shift+클릭으로 비교`}
+          onClick={(event) => {
+            setMenu(null);
+            if (event.shiftKey && v.id !== version?.id) { userMove(); setCompare({ versionId: v.id, viewId: null }); setEditSegments(null); }
+            else if (v.id !== version?.id) switchVersion(v.id);
+          }}>
+          <span className={`dot ${v.published ? v.status : 'draft'}`} /><b>V{v.number}</b>
+          <span className="spacer" /><StatusPill status={v.status} published={v.published} />
+          <span style={{ width: 14, display: 'inline-flex' }}>{v.id === version?.id && <I.Check size={13} />}</span>
+        </button>)}
+        {data.versions.length > 1 && <div className="menu-hint">Shift+클릭으로 비교</div>}
+      </div>}
     </div>}
     {perms.canUpload && <button className="btn sm" onClick={() => setDialog('version')}><I.Upload size={13} />새 버전</button>}
     <span className="spacer" />
