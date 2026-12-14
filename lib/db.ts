@@ -196,6 +196,8 @@ function migrate(database: DatabaseSync) {
   if (!feedback.has('source')) database.exec('ALTER TABLE feedback ADD COLUMN source TEXT');
   // Imported sketch picture: JSON { file, x, y, w, h } with position/size normalized to the frame.
   if (!feedback.has('image')) database.exec('ALTER TABLE feedback ADD COLUMN image TEXT');
+  // Work date the animator sets per version (YYYY-MM-DD); NULL means the upload date.
+  if (!columns('versions').has('work_date')) database.exec('ALTER TABLE versions ADD COLUMN work_date TEXT');
 }
 
 export function id(prefix = ''): string {

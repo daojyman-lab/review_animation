@@ -12,8 +12,10 @@ export const POST = handler<{ id: string }>(async (request, { id }) => {
   const viewId = newId('vw_');
   const media = await readVideoUpload(form, viewId);
   const viewName = String(form.get('viewName') ?? '').trim().slice(0, 40) || '기본 시점';
+  const rawDate = String(form.get('workDate') ?? '');
+  const workDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) && !Number.isNaN(Date.parse(rawDate)) ? rawDate : null;
   try {
-    return insertVersion(id, access.user.id, viewId, media, viewName);
+    return insertVersion(id, access.user.id, viewId, media, viewName, workDate);
   } catch (error) {
     await removeMedia(`${viewId}.mp4`, `${viewId}.jpg`);
     throw error;
