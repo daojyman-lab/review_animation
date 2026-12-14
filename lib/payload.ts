@@ -114,5 +114,6 @@ export function workPayload(workId: string, access: Access, guestName: string | 
     },
     shareToken: access.kind === 'guest' ? access.token : null,
     viewerName: member ? access.user.name : guestName,
+    preferenceScope: member ? `member:${access.user.id}` : `share:${access.shareId}`,
   };
 }

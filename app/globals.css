@@ -293,6 +293,12 @@ input[type="checkbox"] { accent-color: var(--accent-2); width: 15px; height: 15p
 .tl-segments { height: 30px; position: relative; margin-top: 4px; }
 .seg { position: absolute; top: 0; bottom: 0; border-radius: 5px; display: flex; align-items: center; gap: 6px; padding: 0 8px; font-size: 12px; font-weight: 600; cursor: pointer; overflow: hidden; white-space: nowrap; color: white;
   border: 1px solid rgba(255, 255, 255, .08); transition: filter .12s; }
+.tl-ruler, .tl-frames, .tl-segments.editing { touch-action: none; }
+.tl-segments.editing .seg { cursor: grab; padding: 0; }
+.tl-segments.editing .seg > span:first-child { margin-left: 8px; }
+.tl-segments.editing .seg:active { cursor: grabbing; }
+/* Leave the bottom strip available for moving even a very narrow block. */
+.tl-segments.editing .seg-handle { bottom: 6px; }
 .seg:hover { filter: brightness(1.15); }
 .seg.selected { box-shadow: 0 0 0 2px white inset; }
 .seg .seg-range { font: 10.5px var(--mono); opacity: .75; font-weight: 500; }

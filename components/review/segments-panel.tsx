@@ -69,7 +69,7 @@ export function SegmentsPanel({ version, previous, segments, editing, canEdit, s
           <button className="btn sm" onClick={onAdd} title="빈 프레임에 구간 추가"><Plus size={13} />빈 곳에 추가</button>
         </div>}
         {editing && <datalist id="segment-name-presets">{SEGMENT_NAME_PRESETS.flatMap((group) => group.names).map((name) => <option key={name} value={name} />)}</datalist>}
-        {editing && <p className="hint" style={{ margin: '0 0 12px' }}>구간을 누르면 예시 이름(준비, 액션, 팔로스루…)을 바로 고를 수 있습니다. 타임라인에서 구간 경계를 끌어 프레임을 맞추세요. 이전 버전에서 이어온 구간은 이름이나 프레임이 바뀌어도 같은 동작으로 이어집니다.
+        {editing && <p className="hint" style={{ margin: '0 0 12px' }}>구간을 누르면 예시 이름(준비, 액션, 팔로스루…)을 바로 고를 수 있습니다. 타임라인에서 양끝을 끌면 길이가 바뀌고, 가운데를 끌면 길이를 유지한 채 이동합니다. 맞닿은 구간은 경계가 함께 조정됩니다. 재생 위치는 위의 눈금이나 프레임 줄에서 옮기세요. 이전 버전에서 이어온 구간은 이름이나 프레임이 바뀌어도 같은 동작으로 이어집니다.
           {covered < frameCount && <> 구간에 포함되지 않은 프레임이 {frameCount - covered}개 있습니다.</>}</p>}
         {segments.map((segment, index) => {
           const before = segmentForMotion(previous, segment.motionId);

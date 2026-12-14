@@ -118,6 +118,8 @@ export type WorkPayload = {
   permissions: Permissions;
   shareToken: string | null;
   viewerName: string | null;
+  /** Identifies the member or share for browser-local preferences. */
+  preferenceScope: string;
 };
 
 export const SEGMENT_COLORS = ['#5b8cff', '#f0a04b', '#4fd1a5', '#e46f9b', '#b18cff', '#f5d04f', '#5ec8e5', '#ff7a6b'];

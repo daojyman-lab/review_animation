@@ -12,6 +12,7 @@ import { Viewport } from './viewport';
 import { FeedbackPanel } from './feedback-panel';
 import { SegmentsPanel } from './segments-panel';
 import { moveId, RefCard, RefPane, ReferencesPanel, useDragReorder, type RefPatch } from './references';
+import { readLocal, writeLocal, useReferenceDock, readReferenceScreen, rememberReferenceScreen } from './reference-preferences';
 import { AddViewDialog, NewVersionDialog } from './upload-dialogs';
 
 import { TrajectoryPanel, MaxImportDialog, type TrajectoryEdit } from './trajectory-panel';
@@ -24,7 +25,6 @@ const viewUploadFailed = (names: string[]) => `초안은 만들었지만 ${names
 const HUD_KEY = 'fr_hud';
 const FOLLOW_KEY = 'fr_follow_feedback';
 const EARLIER_KEY = 'fr_show_earlier_feedback';
-const DOCK_KEY = 'fr_ref_dock';
 const isoDate = (ms: number) => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const SPEEDS = [0.1, 0.25, 0.5, 1, 1.5, 2];
 const GUEST_KEY = 'fr_guest_name';
@@ -54,8 +54,8 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
   const [tab, setTab] = useState<Tab>('feedback');
   const [loop, setLoop] = useState(true);
   const [hud, setHudState] = useState(true);
-  useEffect(() => { if (localStorage.getItem(HUD_KEY) === '0') setHudState(false); }, []);
-  const setHud = (next: (value: boolean) => boolean) => setHudState((value) => { const result = next(value); localStorage.setItem(HUD_KEY, result ? '1' : '0'); return result; });
+  useEffect(() => { if (readLocal(HUD_KEY) === '0') setHudState(false); }, []);
+  const setHud = (next: (value: boolean) => boolean) => setHudState((value) => { const result = next(value); writeLocal(HUD_KEY, result ? '1' : '0'); return result; });
   const [muted, setMuted] = useState(true);
   const [drawing, setDrawing] = useState(false);
   const [color, setColor] = useState(SKETCH_COLORS[0]);
@@ -69,12 +69,12 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
   const [activeId, setActiveId] = useState<string | null>(null);
   /** Feedback panel follows the playhead: frames with feedback open the feedback tab and scroll to their notes. */
   const [follow, setFollowState] = useState(true);
-  useEffect(() => { if (localStorage.getItem(FOLLOW_KEY) === '0') setFollowState(false); }, []);
-  const setFollow = (value: boolean) => { setFollowState(value); localStorage.setItem(FOLLOW_KEY, value ? '1' : '0'); };
+  useEffect(() => { if (readLocal(FOLLOW_KEY) === '0') setFollowState(false); }, []);
+  const setFollow = (value: boolean) => { setFollowState(value); writeLocal(FOLLOW_KEY, value ? '1' : '0'); };
   /** Show earlier versions' unresolved feedback carried over onto this version's motions. */
   const [showEarlier, setShowEarlierState] = useState(true);
-  useEffect(() => { if (localStorage.getItem(EARLIER_KEY) === '0') setShowEarlierState(false); }, []);
-  const setShowEarlier = (value: boolean) => { setShowEarlierState(value); localStorage.setItem(EARLIER_KEY, value ? '1' : '0'); };
+  useEffect(() => { if (readLocal(EARLIER_KEY) === '0') setShowEarlierState(false); }, []);
+  const setShowEarlier = (value: boolean) => { setShowEarlierState(value); writeLocal(EARLIER_KEY, value ? '1' : '0'); };
   const [editSegments, setEditSegments] = useState<Segment[] | null>(null);
   const [savingSegments, setSavingSegments] = useState(false);
   const [dialog, setDialog] = useState<'version' | 'view' | 'help' | 'guest' | 'maxImport' | null>(null);
@@ -85,12 +85,6 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
   const [advance, setAdvance] = useState(1);
   const [savingPath, setSavingPath] = useState(false);
   const [menu, setMenu] = useState<'more' | 'status' | 'compare' | 'live' | 'layout' | 'version' | null>(null);
-  /** Reference dock next to the video; folding it is remembered on this computer. */
-  const [dockOpen, setDockOpenState] = useState(true);
-  useEffect(() => { if (localStorage.getItem(DOCK_KEY) === '0') setDockOpenState(false); }, []);
-  const setDockOpen = (value: boolean) => { setDockOpenState(value); localStorage.setItem(DOCK_KEY, value ? '1' : '0'); };
-  const [refHidden, setRefHidden] = useState<Set<string>>(new Set());
-  const [refShown, setRefShown] = useState<Set<string>>(new Set());
   const [guestName, setGuestName] = useState<string | null>(null);
   const [frameField, setFrameField] = useState<string | null>(null);
   const guestRetry = useRef<null | ((name: string | null) => Promise<void>)>(null);
@@ -125,7 +119,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
     const params = new URLSearchParams(window.location.search);
     autoJoin.current = params.get('live') === '1';
     initial.current = { v: Number(params.get('v')) || undefined, s: params.get('s') ?? undefined, f: params.has('f') ? Number(params.get('f')) : undefined };
-    const stored = shareToken ? localStorage.getItem(GUEST_KEY) : null;
+    const stored = shareToken ? readLocal(GUEST_KEY) : null;
     setGuestName(stored);
     void load(stored);
   }, [workId]);
@@ -133,14 +127,30 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
   // Pick the initial version once data arrives.
   useEffect(() => {
     if (!data || versionId && data.versions.some((v) => v.id === versionId)) return;
-    const wanted = initial.current?.v ? data.versions.find((v) => v.number === initial.current!.v) : undefined;
+    const link = initial.current;
+    const saved = link && !autoJoin.current ? readReferenceScreen(data) : null;
+    const direct = link?.v !== undefined || link?.s !== undefined || link?.f !== undefined;
+    const wanted = direct ? data.versions.find((v) => v.number === link?.v) : saved?.version;
     const published = data.versions.filter((v) => v.published);
     const chosen = wanted ?? (data.permissions.member ? data.versions.at(-1) : published.at(-1)) ?? data.versions.at(-1);
     if (!chosen) return;
     setVersionId(chosen.id);
-    if (initial.current?.s) setSelectedMotion(initial.current.s);
-    if (initial.current?.f !== undefined && Number.isFinite(initial.current.f)) main.player.frame = initial.current.f;
-    else if (initial.current?.s) main.player.frame = segmentForMotion(chosen, initial.current.s)?.start ?? 0;
+    if (link) {
+      // A link always controls its own version, motion and frame, even when the URL omits a motion.
+      const resume = saved?.version.id === chosen.id ? saved : null;
+      const segment = segmentForMotion(chosen, direct ? link.s ?? null : resume?.motion ?? null);
+      setSelectedMotion(segment?.motionId ?? null);
+      main.player.frame = direct && Number.isFinite(link.f) ? link.f! : (!direct ? resume?.frame : undefined) ?? segment?.start ?? 0;
+      if (resume) {
+        setViewId(resume.viewId);
+        if (resume.refsTab) setTab('refs');
+        if (resume.panes.length) {
+          setCompare(resume.panes[0]);
+          setExtra(resume.panes.slice(1));
+          setLayout(resume.layout);
+        }
+      }
+    }
     initial.current = null;
   }, [data, versionId, main.player]);
 
@@ -322,6 +332,16 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
     window.history.replaceState(null, '', `${window.location.pathname}?${params}`);
   }, [version, selectedMotion, frame, playing]);
 
+  // Save on navigation and pause, never on each playback frame or while following a presenter.
+  const pausedFrame = playing ? null : frame;
+  useEffect(() => {
+    if (!data || !version || !view || live.following || editSegments) return;
+    rememberReferenceScreen(data, {
+      versionId: version.id, viewId: view.id, motion: selectedMotion, frame: pausedFrame ?? main.player.frame,
+      refsTab: tab === 'refs', layout: activeLayout.id, panes: compare ? [compare, ...extra] : [],
+    });
+  }, [data, version, view, selectedMotion, pausedFrame, main.player, tab, activeLayout.id, compare, extra, live.following, editSegments]);
+
   // ----- watch together -----
   const remotePlayback = useRef<LiveState | null>(null);
   const hiddenWarned = useRef('');
@@ -467,6 +487,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
   function selectMotion(motionId: string | null) {
     userMove();
     setSelectedMotion(motionId);
+    if (editSegments) { pauseAll(); return; }
     const segment = segments.find((s) => s.motionId === motionId);
     if (segment && compareView && compareVersion) {
       main.player.seek(segment.start);
@@ -562,6 +583,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
 
   function startEdit() {
     if (!version) return;
+    pauseAll();
     setEditSegments(version.segments.map((segment) => ({ ...segment, mergedFrom: [...segment.mergedFrom] })));
     setCompare(null);
     setTab('segments');
@@ -581,17 +603,8 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
 
   // ----- references -----
   const references = data?.references ?? [];
-  const relevantRef = (item: Reference) => (!item.versionId || item.versionId === version?.id) && (!item.motionId || item.motionId === selectedMotion || (selectedSegment?.mergedFrom.includes(item.motionId) ?? false));
-  // A reference filed under another version never shows here, even if it was pinned while viewing that version.
-  const ofThisVersion = (item: Reference) => !item.versionId || item.versionId === version?.id;
-  const visibleRefs = references.filter((item) => ofThisVersion(item) && (refShown.has(item.id) || (relevantRef(item) && !refHidden.has(item.id))));
+  const { visibleRefs, dockOpen, setDockOpen, toggleRef } = useReferenceDock(data, version?.id ?? null, selectedSegment);
   const dockRefs = visibleRefs.filter((item) => !paneRefIds.has(item.id));
-  const toggleRef = (id: string) => {
-    const visible = visibleRefs.some((item) => item.id === id);
-    setRefHidden((set) => { const next = new Set(set); if (visible) next.add(id); else next.delete(id); return next; });
-    setRefShown((set) => { const next = new Set(set); if (visible) next.delete(id); else next.add(id); return next; });
-    if (!visible) setDockOpen(true);
-  };
   async function addReference(form: FormData) {
     const ok = await act(() => api(`/api/works/${workId}/refs`, { method: 'POST', body: form }), '레퍼런스를 추가했습니다.');
     if (ok === undefined) return false;
@@ -686,7 +699,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
       const index = segments.findIndex((s) => s.motionId === selectedMotion);
       const nextIndex = index === -1 ? (key === 'ArrowDown' ? 0 : segments.length - 1) : Math.max(0, Math.min(segments.length - 1, index + (key === 'ArrowDown' ? 1 : -1)));
       selectMotion(segments[nextIndex].motionId);
-      seek(segments[nextIndex].start);
+      if (!editSegments) seek(segments[nextIndex].start);
       return;
     }
     if (key === 'Escape') { if (drawing) setDrawing(false); else if (selectedMotion && !editSegments) { userMove(); setSelectedMotion(null); } setMenu(null); return; }
@@ -953,7 +966,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
               label={refPaneLabel(pane.sel!, pane.ref, (next) => setExtra((list) => list.map((sel, i) => i === pane.index ? next : sel)), () => closeExtraPane(pane.index), '이 화면 닫기')} />)}
           </div>
           <Timeline frameCount={frameCount} frame={frame} onSeek={seek} segments={segments} selectedMotion={selectedMotion} onSelectMotion={selectMotion}
-            editing={!!editSegments} onSegmentsChange={setEditSegments} markers={markers} onMarker={setActiveId}
+            editing={!!editSegments} onEditStart={pauseAll} onSegmentsChange={setEditSegments} markers={markers} onMarker={setActiveId}
             range={selectedSegment ? { start: selectedSegment.start, end: selectedSegment.end } : null} badges={badges} />
           <div className="transport">
             <button className="btn ghost icon" onClick={() => seek(main.player.playbackRange().start)} title="처음으로 (Home)"><I.ToStart size={15} /></button>
@@ -1005,7 +1018,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
             pendingStrokes={pending.length} onClearStrokes={() => setPending([])} drawing={drawing}
             onToggleDraw={() => { if (drawing) setDrawing(false); else chooseTool(tool); }} onSubmit={submitFeedback} onToggleDone={toggleDone} onDelete={deleteFeedback} onReassign={reassign} composerRef={composerRef} canReassign={perms.canUpload && !editSegments} />}
           {tab === 'segments' && <SegmentsPanel version={version} previous={previous} segments={segments} editing={!!editSegments} canEdit={perms.canUpload}
-            selectedMotion={selectedMotion} onSelect={(segment) => { selectMotion(segment.motionId); seek(segment.start); }} onChange={setEditSegments} onStartEdit={startEdit}
+            selectedMotion={selectedMotion} onSelect={(segment) => { selectMotion(segment.motionId); if (!editSegments) seek(segment.start); }} onChange={setEditSegments} onStartEdit={startEdit}
             onSplit={splitHere} onAdd={addHere} onSave={() => void saveSegments()} onCancel={() => setEditSegments(null)} saving={savingSegments} frameCount={frameCount}
             versions={data.versions} onCopy={copyFrom} />}
           {tab === 'paths' && <TrajectoryPanel view={view} layers={pathLayers} canEdit={perms.member} hidden={hiddenPaths}
@@ -1033,7 +1046,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
     }} />}
     {dialog === 'help' && <ShortcutsDialog onClose={() => setDialog(null)} />}
     {dialog === 'guest' && <GuestDialog onClose={() => { setDialog(null); void guestRetry.current?.(null); guestRetry.current = null; }} onSave={(name) => {
-      localStorage.setItem(GUEST_KEY, name);
+      writeLocal(GUEST_KEY, name);
       setGuestName(name);
       setDialog(null);
       void guestRetry.current?.(name);

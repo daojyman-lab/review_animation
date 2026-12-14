@@ -98,6 +98,28 @@ export function addSegmentAt(segments: Segment[], frame: number, frameCount: num
   return [...segments, segment].sort((x, y) => x.start - y.start);
 }
 
+/** Drag from the original bounds. Contiguous segments share their boundary and keep at least one frame. */
+export function dragSegment(segments: Segment[], index: number, part: 'start' | 'end' | 'move', delta: number, frameCount: number): Segment[] {
+  const seg = segments[index];
+  const prev = segments[index - 1];
+  const next = segments[index + 1];
+  const joinedLeft = prev && prev.end + 1 === seg.start;
+  const joinedRight = next && seg.end + 1 === next.start;
+  const min = !prev ? 0 : joinedLeft ? prev.start + 1 : prev.end + 1;
+  const max = !next ? frameCount - 1 : joinedRight ? next.end - 1 : next.start - 1;
+  const lower = part === 'end' ? seg.start - seg.end : min - seg.start;
+  const upper = part === 'start' ? seg.end - seg.start : max - seg.end;
+  const shift = Math.max(lower, Math.min(upper, delta));
+  if (!shift) return segments;
+  const start = part === 'end' ? seg.start : seg.start + shift;
+  const end = part === 'start' ? seg.end : seg.end + shift;
+  const result = segments.slice();
+  result[index] = { ...seg, start, end };
+  if (joinedLeft && start !== seg.start) result[index - 1] = { ...prev, end: start - 1 };
+  if (joinedRight && end !== seg.end) result[index + 1] = { ...next, start: end + 1 };
+  return result;
+}
+
 export function rangeLabel(segment: { start: number; end: number }) {
   return `${segment.start}–${segment.end}f`;
 }

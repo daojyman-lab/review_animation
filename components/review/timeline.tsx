@@ -2,7 +2,7 @@
 
 import { useRef, type PointerEvent as ReactPointerEvent } from 'react';
 import { SEGMENT_COLORS, type Segment } from '@/lib/types';
-import { rangeLabel } from './logic';
+import { dragSegment, rangeLabel } from './logic';
 
 export type Marker = { id: string; frame: number; done: boolean; sketch: boolean };
 
@@ -14,6 +14,7 @@ type Props = {
   selectedMotion: string | null;
   onSelectMotion: (motionId: string | null) => void;
   editing: boolean;
+  onEditStart?: () => void;
   onSegmentsChange?: (segments: Segment[]) => void;
   markers: Marker[];
   onMarker?: (id: string) => void;
@@ -23,62 +24,60 @@ type Props = {
 
 const LABEL_STEPS = [1, 2, 5, 10, 15, 30, 60, 90, 150, 300, 600];
 
-export function Timeline({ frameCount, frame, onSeek, segments, selectedMotion, onSelectMotion, editing, onSegmentsChange, markers, onMarker, range, badges = {} }: Props) {
+// Capture on a stable row. A resize handle can disappear if it reaches the next segment.
+function trackPointer(target: HTMLDivElement, id: number, update: (event: PointerEvent) => void) {
+  target.setPointerCapture(id);
+  const move = (event: PointerEvent) => { if (event.pointerId === id) update(event); };
+  const stop = (event: PointerEvent) => {
+    if (event.pointerId !== id) return;
+    target.removeEventListener('pointermove', move);
+    target.removeEventListener('pointerup', stop);
+    target.removeEventListener('pointercancel', stop);
+    target.removeEventListener('lostpointercapture', stop);
+  };
+  target.addEventListener('pointermove', move);
+  target.addEventListener('pointerup', stop);
+  target.addEventListener('pointercancel', stop);
+  target.addEventListener('lostpointercapture', stop);
+}
+
+export function Timeline({ frameCount, frame, onSeek, segments, selectedMotion, onSelectMotion, editing, onEditStart, onSegmentsChange, markers, onMarker, range, badges = {} }: Props) {
   const lane = useRef<HTMLDivElement>(null);
+  const segmentRow = useRef<HTMLDivElement>(null);
   const count = Math.max(1, frameCount);
   const pct = (value: number) => `${(value / count) * 100}%`;
   const labelStep = LABEL_STEPS.find((step) => count / step <= 14) ?? 600;
   const minorStep = count <= 160 ? 1 : Math.max(1, labelStep / 5);
 
-  function frameFromEvent(event: { clientX: number }, boundary = false) {
-    const rect = lane.current!.getBoundingClientRect();
-    const ratio = Math.min(1, Math.max(0, (event.clientX - rect.left) / rect.width));
-    return boundary ? Math.round(ratio * count) : Math.min(count - 1, Math.floor(ratio * count));
-  }
-
   function scrub(event: ReactPointerEvent<HTMLDivElement>) {
-    if (event.button !== 0) return;
-    const target = event.currentTarget;
-    target.setPointerCapture(event.pointerId);
-    let last = frameFromEvent(event);
-    onSeek(last);
-    // Only seek when the frame under the pointer actually changes.
-    const move = (e: PointerEvent) => { const next = frameFromEvent(e); if (next !== last) { last = next; onSeek(next); } };
-    const up = () => { target.removeEventListener('pointermove', move); target.removeEventListener('pointerup', up); };
-    target.addEventListener('pointermove', move);
-    target.addEventListener('pointerup', up);
+    if (event.button !== 0 || !event.isPrimary) return;
+    const rect = lane.current!.getBoundingClientRect();
+    if (!rect.width) return;
+    let last = -1;
+    const seekAt = ({ clientX }: { clientX: number }) => {
+      const next = Math.max(0, Math.min(count - 1, Math.floor((clientX - rect.left) * count / rect.width)));
+      if (next !== last) { last = next; onSeek(next); }
+    };
+    seekAt(event);
+    trackPointer(event.currentTarget, event.pointerId, seekAt);
   }
 
-  function dragHandle(event: ReactPointerEvent<HTMLDivElement>, index: number, edge: 'start' | 'end') {
+  function beginDrag(event: ReactPointerEvent<HTMLDivElement>, index: number, part: 'start' | 'end' | 'move') {
+    if (event.button !== 0 || !event.isPrimary || !segmentRow.current) return;
     event.stopPropagation();
     event.preventDefault();
-    const target = event.currentTarget;
-    target.setPointerCapture(event.pointerId);
-    const initial = segments.map((segment) => ({ ...segment }));
-    const move = (e: PointerEvent) => {
-      const next = initial.map((segment) => ({ ...segment }));
-      const seg = next[index];
-      const boundary = frameFromEvent(e, true);
-      if (edge === 'start') {
-        const prev = next[index - 1];
-        const adjacent = prev && initial[index - 1].end + 1 === initial[index].start;
-        const min = prev ? (adjacent ? prev.start + 1 : prev.end + 1) : 0;
-        seg.start = Math.min(seg.end, Math.max(min, boundary));
-        if (adjacent) prev.end = seg.start - 1;
-        onSeek(seg.start);
-      } else {
-        const nextSeg = next[index + 1];
-        const adjacent = nextSeg && initial[index].end + 1 === initial[index + 1].start;
-        const max = nextSeg ? (adjacent ? nextSeg.end - 1 : nextSeg.start - 1) : count - 1;
-        seg.end = Math.max(seg.start, Math.min(max, boundary - 1));
-        if (adjacent) nextSeg.start = seg.end + 1;
-        onSeek(seg.end);
-      }
-      onSegmentsChange?.(next);
-    };
-    const up = () => { target.removeEventListener('pointermove', move); target.removeEventListener('pointerup', up); };
-    target.addEventListener('pointermove', move);
-    target.addEventListener('pointerup', up);
+    const { width } = segmentRow.current.getBoundingClientRect();
+    if (!width) return;
+    const origin = event.clientX;
+    let last = 0;
+    if (part === 'move') onSelectMotion(segments[index].motionId);
+    else onEditStart?.();
+    trackPointer(segmentRow.current, event.pointerId, ({ clientX }) => {
+      const delta = Math.round((clientX - origin) * count / width);
+      if (delta === last) return;
+      last = delta;
+      onSegmentsChange?.(dragSegment(segments, index, part, delta, count));
+    });
   }
 
   const ticks: number[] = [];
@@ -111,14 +110,15 @@ export function Timeline({ frameCount, frame, onSeek, segments, selectedMotion, 
     <div className="tl-row">
       <div className="tl-label">동작 구간</div>
       <div className="tl-lane">
-        <div className="tl-segments">
+        <div ref={segmentRow} className={`tl-segments${editing ? ' editing' : ''}`}>
           {segments.map((segment, index) => {
             const color = SEGMENT_COLORS[segment.color % SEGMENT_COLORS.length];
             const selected = selectedMotion === segment.motionId;
             return <div key={segment.motionId} className={`seg${selected ? ' selected' : ''}`}
               style={{ left: pct(segment.start), width: `calc(${pct(segment.end - segment.start + 1)} - 2px)`, background: `linear-gradient(180deg, ${color}, ${color}cc)` }}
-              onClick={() => { onSelectMotion(selected && !editing ? null : segment.motionId); if (!selected || editing) onSeek(segment.start); }}
-              title={`${segment.name} · ${rangeLabel(segment)}`}>
+              onPointerDown={editing ? (event) => beginDrag(event, index, 'move') : undefined}
+              onClick={editing ? undefined : () => { onSelectMotion(selected ? null : segment.motionId); if (!selected) onSeek(segment.start); }}
+              title={`${segment.name} · ${rangeLabel(segment)}${editing ? ' · 끌어서 구간 이동' : ''}`}>
               <span>{segment.name}</span>
               <span className="seg-range">{rangeLabel(segment)}</span>
               {!!badges[segment.motionId] && <span className="seg-badge">{badges[segment.motionId]}</span>}
@@ -128,8 +128,8 @@ export function Timeline({ frameCount, frame, onSeek, segments, selectedMotion, 
             const prevAdjacent = index > 0 && segments[index - 1].end + 1 === segment.start;
             const nextAdjacent = index < segments.length - 1 && segment.end + 1 === segments[index + 1].start;
             return <span key={`h${segment.motionId}`}>
-              {<div className="seg-handle" style={{ left: pct(segment.start) }} onPointerDown={(event) => dragHandle(event, index, 'start')} title={prevAdjacent ? '구간 경계' : '시작'} />}
-              {!nextAdjacent && <div className="seg-handle" style={{ left: pct(segment.end + 1) }} onPointerDown={(event) => dragHandle(event, index, 'end')} title="끝" />}
+              {<div className="seg-handle" style={{ left: pct(segment.start) }} onPointerDown={(event) => beginDrag(event, index, 'start')} title={prevAdjacent ? '구간 경계' : '시작'} />}
+              {!nextAdjacent && <div className="seg-handle" style={{ left: pct(segment.end + 1) }} onPointerDown={(event) => beginDrag(event, index, 'end')} title="끝" />}
             </span>;
           })}
         </div>
