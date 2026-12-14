@@ -293,7 +293,8 @@ export function ReferencesPanel({ references, segments, versions, currentVersion
   const [start, setStart] = useState('');
   const [end, setEnd] = useState('');
   const [scope, setScope] = useState<string>('');
-  const [versionScope, setVersionScope] = useState<string>('');
+  // New references go to the version being viewed unless 공통 is picked.
+  const [versionScope, setVersionScope] = useState<string>(currentVersionId ?? '');
   const [filter, setFilter] = useState<RefFilter>('current');
   const [editing, setEditing] = useState<string | null>(null);
   const drag = useDragReorder(onReorder);
@@ -302,6 +303,7 @@ export function ReferencesPanel({ references, segments, versions, currentVersion
   const segmentName = (motionId: string | null) => motionId ? segments.find((segment) => segment.motionId === motionId || segment.mergedFrom.includes(motionId))?.name ?? '이전 구간' : '작업 전체';
   const isYoutube = /youtu\.?be/.test(url);
   useEffect(() => { setScope(selectedMotion ?? ''); }, [selectedMotion]);
+  useEffect(() => { setVersionScope(currentVersionId ?? ''); }, [currentVersionId]);
 
   const current = versions.find((v) => v.id === currentVersionId) ?? null;
   const versionName = (versionId: string | null) => versionId ? `V${versions.find((v) => v.id === versionId)?.number ?? '?'}` : '공통';
@@ -394,7 +396,9 @@ export function ReferencesPanel({ references, segments, versions, currentVersion
             <div style={{ fontSize: 13, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={item.title}>{item.title}</div>
             <div className="hint">{filter !== 'byVersion' && <span className={`ref-ver${item.versionId ? '' : ' common'}`}>{versionName(item.versionId)}</span>}{segmentName(item.motionId)}{item.kind === 'youtube' || item.kind === 'video' ? ` · ${fmt(item.start ?? 0)}–${fmt(item.end)} 반복` : ''}</div>
           </div>
-          <button className={`btn sm${hidden.has(item.id) ? '' : ' active'}`} onClick={() => onToggleHidden(item.id)} title="옆 패널에 띄우기">{hidden.has(item.id) ? '띄우기' : '표시 중'}</button>
+          {item.versionId && item.versionId !== currentVersionId
+            ? <button className="btn sm" disabled title={`${versionName(item.versionId)}을(를) 볼 때 옆 패널에 띄울 수 있습니다`}>{versionName(item.versionId)} 전용</button>
+            : <button className={`btn sm${hidden.has(item.id) ? '' : ' active'}`} onClick={() => onToggleHidden(item.id)} title="옆 패널에 띄우기">{hidden.has(item.id) ? '띄우기' : '표시 중'}</button>}
           {canEdit && <button className={`btn ghost icon sm${editing === item.id ? ' active' : ''}`} title="편집" aria-label="편집" onClick={() => setEditing(editing === item.id ? null : item.id)}><Pen size={13} /></button>}
           {canEdit && <button className="btn ghost icon sm" title="삭제" onClick={() => { if (confirm('레퍼런스를 삭제할까요?')) onDelete(item); }}><Trash size={13} /></button>}
         </div>

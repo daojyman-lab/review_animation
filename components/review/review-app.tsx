@@ -582,6 +582,9 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
   // ----- references -----
   const references = data?.references ?? [];
   const relevantRef = (item: Reference) => (!item.versionId || item.versionId === version?.id) && (!item.motionId || item.motionId === selectedMotion || (selectedSegment?.mergedFrom.includes(item.motionId) ?? false));
+  // A reference filed under another version never shows here, even if it was pinned while viewing that version.
+  const ofThisVersion = (item: Reference) => !item.versionId || item.versionId === version?.id;
+  const visibleRefs = references.filter((item) => ofThisVersion(item) && (refShown.has(item.id) || (relevantRef(item) && !refHidden.has(item.id))));
   const visibleRefs = references.filter((item) => refShown.has(item.id) || (relevantRef(item) && !refHidden.has(item.id)));
   const dockRefs = visibleRefs.filter((item) => !paneRefIds.has(item.id));
   const toggleRef = (id: string) => {
