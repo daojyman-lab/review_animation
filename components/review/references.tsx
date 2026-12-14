@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import type { Reference, Segment } from '@/lib/types';
 import { withShare } from '../api';
 import { External, Film, Globe, Image as ImageIcon, Trash, X, Youtube } from '../icons';
@@ -55,31 +55,80 @@ export function YouTubeLoop({ videoId, start, end }: { videoId: string; start: n
   return <div className="yt" ref={host} />;
 }
 
-/** Uploaded reference clip: muted, loops the chosen range, with slow-motion speeds. */
+const REF_FPS = 30;
+
+/** Uploaded reference clip: muted, loops the chosen range, slow-motion speeds and frame-by-frame stepping. */
 export function VideoLoop({ src, start, end }: { src: string; start: number | null; end: number | null }) {
   const video = useRef<HTMLVideoElement>(null);
   const [rate, setRate] = useState(1);
+  const [paused, setPaused] = useState(false);
+  const [frame, setFrame] = useState(0);
+  const from = start ?? 0;
   useEffect(() => {
     const el = video.current;
     if (!el) return;
-    const from = start ?? 0;
     let raf = 0;
     const tick = () => {
-      if (end !== null && el.currentTime >= end) el.currentTime = from;
+      if (end !== null && !el.paused && el.currentTime >= end) el.currentTime = from;
+      setFrame(Math.floor(el.currentTime * REF_FPS + 1e-3));
       raf = requestAnimationFrame(tick);
     };
     const onMeta = () => { if (from > 0) el.currentTime = from; };
     const onEnded = () => { el.currentTime = from; void el.play().catch(() => undefined); };
+    const sync = () => setPaused(el.paused);
     el.addEventListener('loadedmetadata', onMeta);
     el.addEventListener('ended', onEnded);
+    el.addEventListener('play', sync);
+    el.addEventListener('pause', sync);
     raf = requestAnimationFrame(tick);
-    return () => { cancelAnimationFrame(raf); el.removeEventListener('loadedmetadata', onMeta); el.removeEventListener('ended', onEnded); };
-  }, [src, start, end]);
+    return () => {
+      cancelAnimationFrame(raf);
+      el.removeEventListener('loadedmetadata', onMeta); el.removeEventListener('ended', onEnded);
+      el.removeEventListener('play', sync); el.removeEventListener('pause', sync);
+    };
+  }, [src, from, end]);
   useEffect(() => { if (video.current) video.current.playbackRate = rate; }, [rate]);
-  return <div className="ref-video">
-    <video ref={video} src={src} muted autoPlay playsInline controls preload="auto" />
+
+  const step = (delta: number) => {
+    const el = video.current;
+    if (!el) return;
+    el.pause();
+    const first = Math.floor(from * REF_FPS + 1e-3);
+    const limit = end ?? (Number.isFinite(el.duration) ? el.duration : 0);
+    const last = Math.max(first, Math.ceil(limit * REF_FPS) - 1);
+    let next = Math.floor(el.currentTime * REF_FPS + 1e-3) + delta;
+    if (next > last) next = first;
+    if (next < first) next = last;
+    // Aim at the middle of the frame so the decoder lands on the right picture.
+    el.currentTime = (next + 0.5) / REF_FPS;
+    setFrame(next);
+  };
+  const toggle = () => {
+    const el = video.current;
+    if (!el) return;
+    if (el.paused) void el.play().catch(() => undefined); else el.pause();
+  };
+  const onKey = (event: KeyboardEvent) => {
+    const key = event.key;
+    if (key === ',' || key === 'ArrowLeft') step(-1);
+    else if (key === '.' || key === 'ArrowRight') step(1);
+    else if (key === ' ') toggle();
+    else return;
+    event.preventDefault();
+    event.stopPropagation();
+  };
+
+  return <div className="ref-video" tabIndex={0} onKeyDown={onKey}>
+    <video ref={video} src={src} muted autoPlay playsInline preload="auto" onClick={toggle} />
     <div className="ref-video-speed">{[0.25, 0.5, 1].map((value) =>
       <button key={value} className={`btn sm${rate === value ? ' active' : ''}`} onClick={() => setRate(value)}>{value}x</button>)}
+    </div>
+    <div className="ref-video-bar">
+      <button className="btn sm" title="이전 프레임 (, 또는 ←)" aria-label="이전 프레임" onClick={() => step(-1)}>◀︎ 1f</button>
+      <button className="btn sm" title="재생/정지 (Space)" aria-label={paused ? '재생' : '정지'} onClick={toggle}>{paused ? '▶︎' : '❚❚'}</button>
+      <button className="btn sm" title="다음 프레임 (. 또는 →)" aria-label="다음 프레임" onClick={() => step(1)}>1f ▶︎</button>
+      <span className="spacer" />
+      <span className="mono">F {frame + 1}</span>
     </div>
   </div>;
 }
