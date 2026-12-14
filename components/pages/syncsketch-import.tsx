@@ -32,11 +32,19 @@ export function SyncSketchImport({ user }: { user: { name: string; email: string
   const [error, setError] = useState<string | null>(null);
   const [waiting, setWaiting] = useState(true);
 
-  // Ask the SyncSketch tab that opened us for the notes until they arrive.
+  // Ask the SyncSketch tab that opened us for the notes until they arrive, then stop asking.
+  // (Each answer replaces the notes, and the choices below reset for a new item, so asking
+  // forever kept throwing away the project the user had just picked.)
   useEffect(() => {
+    let received: string | null = null;
     const onMessage = (event: MessageEvent) => {
       if (!FROM_SYNCSKETCH.test(event.origin) || event.data?.type !== 'frame-review-import') return;
-      setPayload(event.data as Payload);
+      const next = event.data as Payload;
+      const key = `${next.item.id}:${next.notes.length}:${next.notes.map((note) => note.id).join(',')}`;
+      clearInterval(timer);
+      if (key === received) return;
+      received = key;
+      setPayload(next);
       setResult(null);
     };
     window.addEventListener('message', onMessage);
@@ -50,6 +58,8 @@ export function SyncSketchImport({ user }: { user: { name: string; email: string
   // React refuses javascript: links in JSX, so the bookmark's address is set directly.
   const bookmarkRef = (element: HTMLAnchorElement | null) => element?.setAttribute('href', syncSketchBookmarklet(window.location.origin));
 
+  // Choices reset only when a different SyncSketch item arrives, not when the same one is sent again.
+  const itemId = payload?.item.id ?? null;
   useEffect(() => {
     if (!payload) return;
     void api<Targets>(`/api/import/syncsketch?item=${payload.item.id}`).then((data) => {
@@ -65,7 +75,8 @@ export function SyncSketchImport({ user }: { user: { name: string; email: string
       setWorkId(work?.id ?? NEW);
       setVersionId(version?.id ?? NEW);
     }).catch((reason: Error) => setError(reason.message));
-  }, [payload]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [itemId]);
 
   const project = targets?.projects.find((p) => p.id === projectId);
   const ready = (projectId !== NEW || projectName.trim()) && (workId !== NEW || workName.trim()) && (workId === NEW || !!versionId)
