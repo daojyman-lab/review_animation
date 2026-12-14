@@ -2,9 +2,10 @@
 
 import { useRef, type PointerEvent as ReactPointerEvent } from 'react';
 import { SEGMENT_COLORS, type Segment } from '@/lib/types';
+import { frameLabel } from './feedback-range';
 import { dragSegment, rangeLabel } from './logic';
 
-export type Marker = { id: string; frame: number; done: boolean; sketch: boolean };
+export type Marker = { id: string; frame: number; endFrame?: number | null; done: boolean; sketch: boolean; standalone?: boolean };
 
 type Props = {
   frameCount: number;
@@ -18,6 +19,8 @@ type Props = {
   onSegmentsChange?: (segments: Segment[]) => void;
   markers: Marker[];
   onMarker?: (id: string) => void;
+  feedbackRange?: { start: number; end: number } | null;
+  onFeedbackRange?: (start: number, end: number) => void;
   range: { start: number; end: number } | null;
   badges?: Record<string, number>;
 };
@@ -41,7 +44,7 @@ function trackPointer(target: HTMLDivElement, id: number, update: (event: Pointe
   target.addEventListener('lostpointercapture', stop);
 }
 
-export function Timeline({ frameCount, frame, onSeek, segments, selectedMotion, onSelectMotion, editing, onEditStart, onSegmentsChange, markers, onMarker, range, badges = {} }: Props) {
+export function Timeline({ frameCount, frame, onSeek, segments, selectedMotion, onSelectMotion, editing, onEditStart, onSegmentsChange, markers, onMarker, feedbackRange, onFeedbackRange, range, badges = {} }: Props) {
   const lane = useRef<HTMLDivElement>(null);
   const segmentRow = useRef<HTMLDivElement>(null);
   const count = Math.max(1, frameCount);
@@ -54,9 +57,15 @@ export function Timeline({ frameCount, frame, onSeek, segments, selectedMotion, 
     const rect = lane.current!.getBoundingClientRect();
     if (!rect.width) return;
     let last = -1;
+    const selecting = event.shiftKey && onFeedbackRange;
+    let anchor = -1;
     const seekAt = ({ clientX }: { clientX: number }) => {
       const next = Math.max(0, Math.min(count - 1, Math.floor((clientX - rect.left) * count / rect.width)));
-      if (next !== last) { last = next; onSeek(next); }
+      if (next === last) return;
+      if (anchor === -1) anchor = next;
+      last = next;
+      if (selecting) selecting(Math.min(anchor, next), Math.max(anchor, next));
+      onSeek(next);
     };
     seekAt(event);
     trackPointer(event.currentTarget, event.pointerId, seekAt);
@@ -98,11 +107,19 @@ export function Timeline({ frameCount, frame, onSeek, segments, selectedMotion, 
     <div className="tl-row">
       <div className="tl-label">프레임</div>
       <div className="tl-lane">
-        <div className="tl-frames" onPointerDown={scrub}>
+        <div className="tl-frames" onPointerDown={scrub} title={onFeedbackRange ? 'Shift+드래그로 피드백 범위 선택' : undefined}>
           {count <= 240 && Array.from({ length: count }, (_, index) => <span key={index} className="cell" style={{ left: pct(index), width: pct(1) }} />)}
-          {markers.map((marker) => <span key={marker.id} title={`${marker.frame}f`} className={`marker${marker.done ? ' done' : ''}${marker.sketch ? ' sketch' : ''}`}
+          {markers.map((marker) => marker.endFrame != null && <span key={'range-' + marker.id} className={`feedback-band${marker.done ? ' done' : ''}`}
+            style={{ left: pct(marker.frame), width: pct(marker.endFrame - marker.frame + 1) }} />)}
+          {feedbackRange && <span className="feedback-band draft" style={{ left: pct(feedbackRange.start), width: pct(feedbackRange.end - feedbackRange.start + 1) }} />}
+          {markers.map((marker) => <span key={marker.id} title={frameLabel(marker) + (marker.standalone ? ' · 스케치' : '')}
+            className={`marker${marker.done ? ' done' : ''}${marker.sketch ? ' sketch' : ''}${marker.standalone ? ' standalone' : ''}`}
             style={{ left: `calc(${pct(marker.frame)} + ${50 / count}%)` }}
-            onPointerDown={(event) => { event.stopPropagation(); onSeek(marker.frame); onMarker?.(marker.id); }} />)}
+            onPointerDown={(event) => {
+              if (event.shiftKey || marker.standalone) return;
+              event.stopPropagation();
+              if (onMarker) onMarker(marker.id); else onSeek(marker.frame);
+            }} />)}
         </div>
         <div className="playhead" style={{ left: `calc(${pct(frame)} + ${50 / count}%)` }} />
       </div>

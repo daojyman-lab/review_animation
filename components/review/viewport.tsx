@@ -1,6 +1,8 @@
 'use client';
 
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, type CSSProperties, type ReactNode } from 'react';
+import { ZoomSurface } from './zoom-surface';
+import { inkResolution, type ZoomBox } from './zoom';
 import type { Stroke, StrokeTool } from '@/lib/types';
 
 type Props = {
@@ -17,10 +19,9 @@ type Props = {
   date?: ReactNode;
   outOfRange?: string | null;
   drawing?: boolean;
-  shownStrokes?: { strokes: Stroke[]; highlight?: boolean }[];
+  shownStrokes?: Stroke[];
   /** Sketch pictures laid over the frame (imported drawings); x/y/w/h are 0–1 of the frame. */
-  shownImages?: { key: string; src: string; x: number; y: number; w: number; h: number; highlight?: boolean }[];
-  pending?: Stroke[];
+  shownImages?: { key: string; src: string; x: number; y: number; w: number; h: number }[];
   onStroke?: (stroke: Stroke) => void;
   /** The stroke being drawn right now (null when the pen lifts), for live sharing. */
   onDraft?: (stroke: Stroke | null) => void;
@@ -39,10 +40,10 @@ type Props = {
 
 const REFERENCE_WIDTH = 1000;
 
-export function paintStroke(ctx: CanvasRenderingContext2D, stroke: Stroke, w: number, h: number, alpha = 1) {
+function paintStroke(ctx: CanvasRenderingContext2D, stroke: Stroke, w: number, h: number) {
   if (stroke.points.length === 0) return;
   ctx.save();
-  ctx.globalAlpha = alpha * (stroke.opacity ?? 1);
+  ctx.globalAlpha = stroke.opacity ?? 1;
   ctx.strokeStyle = stroke.color;
   ctx.fillStyle = stroke.color;
   ctx.lineWidth = Math.max(1, (stroke.width * w) / REFERENCE_WIDTH);
@@ -82,65 +83,62 @@ export function paintStroke(ctx: CanvasRenderingContext2D, stroke: Stroke, w: nu
   ctx.restore();
 }
 
-export function Viewport({ src, videoRef, scrubRef, onLoaded, width, height, label, readout, date, outOfRange, drawing, shownStrokes = [], shownImages = [], pending = [], onStroke, onDraft, color = '#ff4d4f', brush = 4, opacity = 1, tool = 'pen', className, style, children, paintOverlay, onPick }: Props) {
-  const container = useRef<HTMLDivElement>(null);
-  const canvas = useRef<HTMLCanvasElement>(null);
-  const [box, setBox] = useState({ w: 0, h: 0 });
-  const live = useRef<Stroke | null>(null);
-  const ratio = width / Math.max(1, height);
+export function Viewport(props: Props) {
+  const { src, width, height, className, style, label, date, readout, children, drawing, onPick, outOfRange } = props;
+  return <div className={`viewport${className ? ` ${className}` : ''}`} style={style}>
+    {label && <div className="viewport-label">{label}</div>}
+    {(date || readout) && <div className="viewport-corner">
+      {date}
+      {readout && <div className="frame-readout">{readout}</div>}
+    </div>}
+    <ZoomSurface key={src} ratio={width / Math.max(1, height)} inset={12} interactive={!!(drawing || onPick)}>
+      {(box) => <Frame {...props} box={box} />}
+    </ZoomSurface>
+    {outOfRange && <div className="out-of-range">{outOfRange}</div>}
+    {children}
+  </div>;
+}
 
-  useLayoutEffect(() => {
-    const element = container.current;
-    if (!element) return;
-    const update = () => {
-      const cw = element.clientWidth - 24;
-      const ch = element.clientHeight - 24;
-      const w = Math.max(0, Math.min(cw, ch * ratio));
-      setBox({ w: Math.floor(w), h: Math.floor(w / ratio) });
-    };
-    update();
-    const observer = new ResizeObserver(update);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [ratio]);
+function Frame({ box, src, videoRef, scrubRef, onLoaded, drawing, shownStrokes = [], shownImages = [], onStroke, onDraft,
+  color = '#ff4d4f', brush = 4, opacity = 1, tool = 'pen', paintOverlay, onPick }: Props & { box: ZoomBox }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const live = useRef<Stroke | null>(null);
+  // Capture the destination at pen-down, even if the playhead moves before pen-up.
+  const commit = useRef(onStroke);
 
   const redraw = () => {
     const element = canvas.current;
-    if (!element || !box.w) return;
-    const dpr = window.devicePixelRatio || 1;
-    if (element.width !== Math.round(box.w * dpr)) { element.width = Math.round(box.w * dpr); element.height = Math.round(box.h * dpr); }
+    if (!element || !box.w || !box.h) return;
+    const resolution = inkResolution(box, window.devicePixelRatio || 1);
+    const width = Math.round(box.w * resolution), height = Math.round(box.h * resolution);
+    if (element.width !== width || element.height !== height) { element.width = width; element.height = height; }
     const ctx = element.getContext('2d')!;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.setTransform(width / box.w, 0, 0, height / box.h, 0, 0);
     ctx.clearRect(0, 0, box.w, box.h);
     paintOverlay?.(ctx, box.w, box.h);
-    for (const group of shownStrokes) for (const stroke of group.strokes) paintStroke(ctx, stroke, box.w, box.h, group.highlight ? 1 : 0.55);
-    for (const stroke of pending) paintStroke(ctx, stroke, box.w, box.h);
+    for (const stroke of shownStrokes) paintStroke(ctx, stroke, box.w, box.h);
     if (live.current) paintStroke(ctx, live.current, box.w, box.h);
   };
 
-  useEffect(redraw);
+  useLayoutEffect(redraw);
 
   function point(event: React.PointerEvent): [number, number] {
     const rect = canvas.current!.getBoundingClientRect();
     return [(event.clientX - rect.left) / rect.width, (event.clientY - rect.top) / rect.height];
   }
 
-  return <div className={`viewport${className ? ` ${className}` : ''}`} ref={container} style={style}>
-    {label && <div className="viewport-label">{label}</div>}
-    {(date || readout) && <div className="viewport-corner">
-      {date}
-      {readout && <div className="frame-readout">{readout}</div>}
-    </div>}
-    <div className="frame-box" style={{ width: box.w, height: box.h }}>
+  return <div className="frame-box">
       <video key={src} ref={videoRef} src={src} preload="auto" playsInline muted onLoadedMetadata={onLoaded} disablePictureInPicture />
       {scrubRef && <canvas key={`scrub-${src}`} ref={scrubRef} className="scrub-frame" style={{ visibility: 'hidden' }} />}
       {shownImages.map((image) => <img key={image.key} src={image.src} alt="" className="sketch-image" draggable={false}
-        style={{ left: `${image.x * 100}%`, top: `${image.y * 100}%`, width: `${image.w * 100}%`, height: `${image.h * 100}%`, opacity: image.highlight ? 1 : 0.6 }} />)}
+        style={{ left: `${image.x * 100}%`, top: `${image.y * 100}%`, width: `${image.w * 100}%`, height: `${image.h * 100}%` }} />)}
       <canvas ref={canvas} className={drawing || onPick ? 'drawing' : ''} style={{ pointerEvents: drawing || onPick ? 'auto' : 'none' }}
         onPointerDown={(event) => {
+          if (!event.isPrimary || event.button !== 0) return;
           if (onPick) { const [x, y] = point(event); onPick(x, y); return; }
           if (!drawing) return;
           event.currentTarget.setPointerCapture(event.pointerId);
+          commit.current = onStroke;
           const start = point(event);
           live.current = { color, width: brush, points: tool === 'pen' ? [start] : [start, start], ...(tool !== 'pen' ? { tool } : {}), ...(opacity < 1 ? { opacity } : {}) };
           onDraft?.(live.current);
@@ -153,16 +151,14 @@ export function Viewport({ src, videoRef, scrubRef, onLoaded, width, height, lab
           onDraft?.({ ...live.current, points: [...live.current.points] });
           redraw();
         }}
+        onPointerCancel={() => { live.current = null; onDraft?.(null); redraw(); }}
         onPointerUp={() => {
           const done = live.current;
           // A shape that was only clicked (no drag) is dropped instead of saving a dot.
           if (done && (done.tool ?? 'pen') !== 'pen' && Math.hypot(done.points[1][0] - done.points[0][0], done.points[1][1] - done.points[0][1]) < 0.004) { live.current = null; onDraft?.(null); redraw(); return; }
-          if (done) onStroke?.(done);
+          if (done) commit.current?.(done);
           live.current = null;
           onDraft?.(null);
         }} />
-      {outOfRange && <div className="out-of-range">{outOfRange}</div>}
-    </div>
-    {children}
   </div>;
 }

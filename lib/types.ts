@@ -67,11 +67,15 @@ export type StrokeTool = 'pen' | 'line' | 'arrow' | 'rect' | 'ellipse';
 export type Stroke = { color: string; width: number; points: [number, number][]; tool?: StrokeTool; opacity?: number };
 export const STROKE_TOOLS: StrokeTool[] = ['pen', 'line', 'arrow', 'rect', 'ellipse'];
 
+export type FrameSketch = { id: string; viewId: string; frame: number; stroke: Stroke; mine: boolean };
+
 export type Feedback = {
   id: string;
   versionId: string;
   viewId: string | null;
   frame: number | null;
+  /** Inclusive final frame for a range comment. */
+  endFrame: number | null;
   motionId: string | null;
   parentId: string | null;
   text: string;
@@ -114,6 +118,7 @@ export type WorkPayload = {
   work: { id: string; name: string; folderPath: string[] };
   versions: Version[];
   feedback: Feedback[];
+  sketches: FrameSketch[];
   references: Reference[];
   permissions: Permissions;
   shareToken: string | null;

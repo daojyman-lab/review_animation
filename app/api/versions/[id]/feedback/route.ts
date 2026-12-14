@@ -1,23 +1,10 @@
 import { tokenFrom, versionAccess } from '@/lib/access';
 import { get, id as newId, now, run } from '@/lib/db';
 import { body, fail, handler } from '@/lib/http';
-import { STROKE_TOOLS, type Stroke, type StrokeTool } from '@/lib/types';
+import { cleanStrokes } from '@/lib/sketches';
+import type { Stroke } from '@/lib/types';
 
-type Input = { text?: string; frame?: number | null; motionId?: string | null; viewId?: string | null; strokes?: Stroke[]; parentId?: string | null; guestName?: string };
-
-function cleanStrokes(value: unknown): Stroke[] {
-  if (!Array.isArray(value)) return [];
-  return value.slice(0, 200).map((stroke) => ({
-    color: typeof stroke?.color === 'string' && /^#[0-9a-f]{6}$/i.test(stroke.color) ? stroke.color : '#ff4d4f',
-    width: Math.min(40, Math.max(1, Number(stroke?.width) || 4)),
-    points: (Array.isArray(stroke?.points) ? stroke.points : []).slice(0, 4000)
-      .map((point: unknown) => Array.isArray(point) ? [Number(point[0]), Number(point[1])] as [number, number] : null)
-      .filter((point: [number, number] | null): point is [number, number] => !!point && point.every((n) => Number.isFinite(n) && n >= -0.5 && n <= 1.5))
-      .map(([x, y]: [number, number]) => [Math.round(x * 10000) / 10000, Math.round(y * 10000) / 10000] as [number, number]),
-    ...(STROKE_TOOLS.includes(stroke?.tool) && stroke.tool !== 'pen' ? { tool: stroke.tool as StrokeTool } : {}),
-    ...(Number.isFinite(Number(stroke?.opacity)) && Number(stroke.opacity) < 1 ? { opacity: Math.max(0.05, Math.round(Number(stroke.opacity) * 100) / 100) } : {}),
-  })).filter((stroke) => stroke.points.length > 0);
-}
+type Input = { text?: string; frame?: number | null; endFrame?: number | null; motionId?: string | null; viewId?: string | null; strokes?: Stroke[]; parentId?: string | null; guestName?: string };
 
 export const POST = handler<{ id: string }>(async (request, { id }) => {
   const { access, version } = await versionAccess(id, tokenFrom(request));
@@ -32,6 +19,7 @@ export const POST = handler<{ id: string }>(async (request, { id }) => {
   }
   let parentId: string | null = null;
   let frame: number | null = null;
+  let endFrame: number | null = null;
   let motionId: string | null = null;
   let viewId: string | null = null;
   if (input.parentId) {
@@ -42,7 +30,7 @@ export const POST = handler<{ id: string }>(async (request, { id }) => {
   } else {
     const frameCount = get<{ frame_count: number }>('SELECT frame_count FROM views WHERE version_id = ? AND is_primary = 1', id)?.frame_count ?? 0;
     if (input.frame !== null && input.frame !== undefined) {
-      if (!Number.isInteger(input.frame) || input.frame < 0 || input.frame >= frameCount + 1800) fail(400, '프레임을 확인해 주세요.');
+      if (!Number.isInteger(input.frame) || input.frame < 0 || (input.endFrame == null && input.frame >= frameCount + 1800)) fail(400, '프레임을 확인해 주세요.');
       frame = input.frame;
     }
     if (input.motionId) {
@@ -55,9 +43,17 @@ export const POST = handler<{ id: string }>(async (request, { id }) => {
     }
     // frame and motionId both null = feedback on the whole version.
   }
+  if (input.endFrame != null) {
+    const camera = get<{ start: number; total: number }>(
+      'SELECT frame_offset start, frame_count total FROM views WHERE version_id = ? AND ' + (viewId ? 'id = ?' : 'is_primary = 1'),
+      id, ...(viewId ? [viewId] : []));
+    if (!camera || !Number.isInteger(input.endFrame) || frame === null || frame < camera.start ||
+        input.endFrame < frame || input.endFrame >= camera.start + camera.total) fail(400, '시작과 끝 프레임을 영상 범위 안에서 확인해 주세요.');
+    if (input.endFrame !== frame) endFrame = input.endFrame;
+  }
   const feedbackId = newId('fb_');
-  run(`INSERT INTO feedback (id, version_id, view_id, frame, motion_id, parent_id, text, strokes, author_id, guest_name, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, feedbackId, id, viewId, frame, motionId, parentId, text, JSON.stringify(strokes),
+  run(`INSERT INTO feedback (id, version_id, view_id, frame, end_frame, motion_id, parent_id, text, strokes, author_id, guest_name, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, feedbackId, id, viewId, frame, endFrame, motionId, parentId, text, JSON.stringify(strokes),
     access.kind === 'member' ? access.user.id : null, guestName, now());
   return { id: feedbackId };
 });

@@ -1,0 +1,109 @@
+// Run after npm run build: node --test scripts/review-annotations.test.mjs
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { randomUUID } from 'node:crypto';
+import next from 'next';
+
+test('range feedback and independent sketch ownership, retries and visibility', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'frame-review-ink-'));
+  Object.assign(process.env, { DATA_DIR: dir, SYNC_DISABLED: '1', NEXT_TELEMETRY_DISABLED: '1', NODE_ENV: 'production' });
+  const app = next({ dev: false, hostname: '127.0.0.1' });
+  const handle = app.getRequestHandler();
+  const video = await readFile(new URL('./fixtures/dash-v1.mp4', import.meta.url));
+  const thumb = await readFile(new URL('./fixtures/dash-v1.jpg', import.meta.url));
+  const server = createServer((req, res) => {
+    if (req.url === '/clip.mp4') { res.end(video); }
+    else if (req.url === '/thumb.jpg') res.end(thumb);
+    else if (req.url === '/missing.mp4') { res.statusCode = 404; res.end(); }
+    else return handle(req, res);
+  });
+  t.after(async () => {
+    server.close();
+    server.closeAllConnections();
+    await app.close();
+    globalThis.__frameReviewDb?.close();
+    await rm(dir, { recursive: true, force: true });
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const origin = 'http://127.0.0.1:' + server.address().port;
+  process.env.SYNCSKETCH_TEST_ORIGINS = origin;
+  await app.prepare();
+
+  function client() {
+    let cookie = '';
+    return async (path, json, expected = 200, method = json ? 'POST' : 'GET') => {
+      const r = await fetch(origin + '/api/' + path, { method,
+        headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify(json) });
+      if (r.headers.has('set-cookie')) cookie = r.headers.get('set-cookie').split(';')[0];
+      const data = await r.json();
+      assert.equal(r.status, expected, path + ' ' + (data.error ?? ''));
+      return data;
+    };
+  }
+  const api = client();
+  const reader = client();
+  await api('auth/signup', { email: 'owner@example.test', name: 'Owner', password: randomUUID() });
+  await reader('auth/signup', { email: 'reader@example.test', name: 'Reader', password: randomUUID() });
+  const projectId = (await api('projects', { name: 'Cameras' })).id;
+  await api('projects/' + projectId + '/members', { email: 'reader@example.test', canUpload: false });
+  const workId = (await api('projects/' + projectId + '/works', { name: 'Take' })).id;
+  const route = 'import/syncsketch';
+  const item = { id: 10, name: 'Front.mp4', video: [origin + '/clip.mp4'], thumb: origin + '/thumb.jpg', frames: 101 };
+  await api(route, { projectId, workId, versionId: '__new__', payload: { item, notes: [] } });
+  const read = () => api('works/' + workId);
+  const versionId = (await read()).versions[0].id;
+  await api(route, { projectId, workId, versionId, newView: { name: 'Side', offset: 120 },
+    payload: { item: { ...item, id: 11 }, notes: [] } });
+  const [front, side] = (await read()).versions[0].views;
+  const path = 'versions/' + versionId;
+  const note = { viewId: side.id, text: 'Timing', frame: 183, endFrame: 185 };
+  for (const invalid of [{ frame: 119 }, { frame: null }, { endFrame: 182 }, { endFrame: 221 }, { endFrame: 184.5 }, { viewId: front.id }]) {
+    await api(path + '/feedback', { ...note, ...invalid }, 400);
+  }
+  const feedback = await api(path + '/feedback', note);
+  const data = await read();
+  assert.equal(data.feedback.length, 1);
+  assert.deepEqual([data.feedback[0].frame, data.feedback[0].endFrame], [183, 185]);
+
+  const id = 'sk_' + randomUUID().replaceAll('-', '');
+  const stroke = { color: '#ff4d4f', width: 4, points: [[0.3, 0.2], [0.5, 0.6]] };
+  const endpoint = path + '/sketches';
+  const put = (edit, status = 200) => api(endpoint, { viewId: side.id, frame: 184, ...edit }, status, 'PUT');
+  const add = { id, stroke };
+  await put({ add, frame: 119 }, 400);
+  await put({ add, frame: 221 }, 400);
+  await put({ add, viewId: front.id }, 400);
+  await put({ add });
+  await put({ add }); // Retries do not duplicate a stroke.
+  const saved = await read();
+  assert.deepEqual(saved.sketches, [{ id, viewId: side.id, frame: 184, mine: true, stroke }]);
+  assert.deepEqual(saved.feedback, data.feedback);
+  await reader(endpoint, { viewId: side.id, frame: 184, remove: [id] }, 200, 'PUT');
+  assert.equal((await reader('works/' + workId)).sketches[0].mine, false);
+  await api('feedback/' + feedback.id, undefined, 200, 'DELETE');
+  assert.equal((await read()).sketches.length, 1);
+
+  await api(path, { publish: true }, 200, 'PATCH');
+  const share = (await api('projects/' + projectId + '/shares', { workIds: [workId] })).token;
+  const guest = client(), other = client();
+  const guestWork = 'works/' + workId + '?share=' + share;
+  const guestPath = endpoint + '?share=' + share;
+  const mark = { viewId: side.id, frame: 184, add: { id: 'sk_' + randomUUID().replaceAll('-', ''), stroke: { ...stroke, opacity: 0.4 } } };
+  await api('projects/' + projectId, { allowExternalFeedback: false, showTeamFeedback: false }, 200, 'PATCH');
+  assert.deepEqual((await guest(guestWork)).sketches, []);
+  await guest(guestPath, mark, 403, 'PUT');
+  await api('projects/' + projectId, { allowExternalFeedback: true }, 200, 'PATCH');
+  await guest(guestPath, mark, 200, 'PUT');
+  assert.equal((await guest(guestWork)).sketches[0].mine, true);
+  assert.equal((await other(guestWork)).sketches[0].mine, false);
+  await other(guestPath, { viewId: side.id, frame: 184, remove: [mark.add.id] }, 200, 'PUT');
+  await put({ remove: [id] });
+  const final = await read();
+  assert.equal(final.sketches.length, 1);
+  assert.equal(final.sketches[0].stroke.opacity, 0.4);
+  assert.equal(final.feedback.length, 0);
+});

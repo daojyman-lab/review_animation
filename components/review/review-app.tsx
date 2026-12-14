@@ -12,7 +12,9 @@ import { Viewport } from './viewport';
 import { alignedFrame, fitRange, limitFrame, referenceBounds, type CompareCuts, type CompareTrack, type FrameRange } from './compare-ranges';
 import { CompareRangesPanel } from './compare-ranges-panel';
 import { CameraPicker } from './camera-picker';
-import { FeedbackPanel } from './feedback-panel';
+import { useFrameSketches } from './use-frame-sketches';
+import { feedbackAt, feedbackRange } from './feedback-range';
+import { FeedbackPanel, type FeedbackInput } from './feedback-panel';
 import { SegmentsPanel } from './segments-panel';
 import { moveId, RefCard, RefPane, ReferencesPanel, useDragReorder, type RefPatch } from './references';
 import { readLocal, writeLocal, useReferenceDock, readReferenceScreen, rememberReferenceScreen } from './reference-preferences';
@@ -70,8 +72,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
   const [brush, setBrush] = useState(4);
   const [opacity, setOpacity] = useState(1);
   const [tool, setTool] = useState<StrokeTool>('pen');
-  const [pending, setPending] = useState<Stroke[]>([]);
-  const [redo, setRedo] = useState<Stroke[]>([]);
+  const [rangeDraft, setRangeDraft] = useState<{ viewId: string; text: string } | null>(null);
   const [layout, setLayout] = useState<LayoutId>('1');
   const [extra, setExtra] = useState<PaneSel[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -111,11 +112,19 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
   const userMove = () => { if (liveRef.current.following) liveRef.current.take(); };
 
   // ----- data -----
+  const savedRevision = useRef(0);
   const load = useCallback(async (name: string | null = guestName) => {
     try {
       const url = withShare(`/api/works/${workId}${name ? `?guest=${encodeURIComponent(name)}` : ''}`, shareToken);
+      const revision = savedRevision.current;
       const payload = await api<WorkPayload>(url);
-      setData(payload);
+      // If a save finished after this request started, its older response must not undo the stroke.
+      const staleInk = revision !== savedRevision.current;
+      setData((prev) => {
+        if (!staleInk || !prev || prev.work.id !== payload.work.id || prev.preferenceScope !== payload.preferenceScope) return payload;
+        const views = new Set(payload.versions.flatMap((v) => v.views.map((camera) => camera.id)));
+        return { ...payload, sketches: [...payload.sketches.filter((s) => !s.mine), ...prev.sketches.filter((s) => s.mine && views.has(s.viewId))] };
+      });
       return payload;
     } catch (error) {
       setLoadError((error as Error).message);
@@ -195,6 +204,13 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
   /** References currently filling a split pane; the dock leaves them out so they don't play twice. */
   const paneRefIds = new Set([compareRef?.id, ...extraRefPanes.map((pane) => pane.ref.id)].filter(Boolean));
   const frame = main.player.frame;
+  const ink = useFrameSketches(data, setData, versionId, view?.id, frame, shareToken, savedRevision, live.notifyChanged);
+  const rangeText = view && rangeDraft?.viewId === view.id ? rangeDraft.text : null;
+  const rangeBounds = { start: view?.offset ?? 0, end: (view?.offset ?? 0) + (view?.frameCount ?? 1) - 1 };
+  const commentRange = feedbackRange(rangeText, rangeBounds);
+  function setRangeText(text: string | null) {
+    setRangeDraft(text !== null && view ? { viewId: view.id, text } : null);
+  }
   // A cut belongs to a pane and its source. Replacing a video never reuses another video's frames.
   const tracks: CompareTrack[] = [];
   let waitingForDuration = false;
@@ -330,20 +346,6 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
   }
 
   // ----- sketch tools -----
-  function undoStroke() {
-    setPending((list) => {
-      if (!list.length) return list;
-      setRedo((stack) => [...stack, list[list.length - 1]]);
-      return list.slice(0, -1);
-    });
-  }
-  function redoStroke() {
-    setRedo((stack) => {
-      if (!stack.length) return stack;
-      setPending((list) => [...list, stack[stack.length - 1]]);
-      return stack.slice(0, -1);
-    });
-  }
   function chooseTool(next: StrokeTool) {
     if (pathEdit) { toast('궤적 찍기를 마친 뒤 스케치할 수 있습니다.', true); return; }
     if (drawing && tool === next) { setDrawing(false); return; }
@@ -434,7 +436,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
     }
     const validPane = (sel: PaneSel) => sel.refId ? data.references.some((item) => item.id === sel.refId) : data.versions.some((v) => v.id === sel.versionId);
     const nextCompare = state.compare && validPane(state.compare) ? state.compare : null;
-    if (state.versionId !== versionId) { setPending([]); setRedo([]); setDrawing(false); setVersionId(state.versionId); }
+    if (state.versionId !== versionId) { setDrawing(false); setVersionId(state.versionId); }
     setViewId(state.viewId);
     setCompare((current) => JSON.stringify(current) === JSON.stringify(nextCompare) ? current : nextCompare);
     if (nextCompare) {
@@ -487,12 +489,12 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
   const inkShown = useRef(false);
   function shareInk() {
     if (!live.joined || !version || !view) return;
-    const strokes = draft.current ? [...pending, draft.current] : pending;
+    const strokes = draft.current ? [draft.current] : [];
     if (!strokes.length && !inkShown.current) return;
     inkShown.current = strokes.length > 0;
     live.sendInk(strokes.length ? { versionId: version.id, viewId: view.id, frame, strokes } : null);
   }
-  useEffect(() => { if (!live.joined) inkShown.current = false; else shareInk(); }, [pending, frame, version?.id, view?.id, live.joined]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!live.joined) inkShown.current = false; else shareInk(); }, [frame, version?.id, view?.id, live.joined]); // eslint-disable-line react-hooks/exhaustive-deps
 
   function startLive(name: string | null = guestName) {
     setMenu(null);
@@ -562,8 +564,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
     if (editSegments && !confirm('저장하지 않은 구간 편집을 버릴까요?')) return;
     const target = data?.versions.find((v) => v.id === id);
     setEditSegments(null);
-    setPending([]);
-    setRedo([]);
+    setRangeDraft(null);
     setDrawing(false);
     setPathEdit(null);
     if (mainCut) { pauseAll(); setCuts(null); }
@@ -595,7 +596,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
   }
 
   // ----- feedback actions -----
-  async function submitFeedback(input: { text: string; scope: 'frame' | 'motion' | 'version'; parentId?: string }, nameOverride?: string): Promise<boolean> {
+  async function submitFeedback(input: FeedbackInput, nameOverride?: string): Promise<boolean> {
     if (!version || !view) return false;
     const guest = nameOverride ?? guestName;
     if (shareToken && !guest) {
@@ -605,14 +606,16 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
         guestRetry.current = async (name: string | null) => resolve(name ? await submitFeedback(input, name) : false);
       });
     }
-    const here = segmentAt(segments, frame);
+    const anchor = input.range?.start ?? frame;
+    const here = segmentAt(segments, anchor);
     const ok = await act(() => api(withShare(`/api/versions/${version.id}/feedback`, shareToken), { method: 'POST', json: input.parentId
       ? { text: input.text, parentId: input.parentId, guestName: guest }
       : input.scope === 'version'
-        ? { text: input.text, frame: null, motionId: null, viewId: null, strokes: [], guestName: guest }
-        : { text: input.text, frame: input.scope === 'frame' ? frame : null, motionId: here?.motionId ?? null, viewId: view.id, strokes: pending, guestName: guest } }));
+        ? { text: input.text, frame: null, motionId: null, viewId: null, guestName: guest }
+        : { text: input.text, frame: input.scope === 'motion' ? null : anchor, endFrame: input.range?.end,
+            motionId: here?.motionId ?? null, viewId: view.id, guestName: guest } }));
     if (ok === undefined) return false;
-    if (!input.parentId && input.scope !== 'version') { setPending([]); setRedo([]); setDrawing(false); }
+    if (input.range) setRangeDraft(null);
     await load(guest ?? null); live.notifyChanged();
     return true;
   }
@@ -801,8 +804,8 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
     }
     if (key === 'Escape') { if (drawing) setDrawing(false); else if (selectedMotion && !editSegments) selectMotion(null); setMenu(null); return; }
     if ((key === 'Delete' || key === 'Backspace') && pathEdit) { event.preventDefault(); deleteKeyHere(); return; }
-    if ((event.ctrlKey || event.metaKey) && (key.toLowerCase() === 'y' || (key.toLowerCase() === 'z' && event.shiftKey))) { event.preventDefault(); redoStroke(); return; }
-    if ((event.ctrlKey || event.metaKey) && key.toLowerCase() === 'z') { event.preventDefault(); undoStroke(); return; }
+    if ((event.ctrlKey || event.metaKey) && (key.toLowerCase() === 'y' || (key.toLowerCase() === 'z' && event.shiftKey))) { event.preventDefault(); ink.redo(); return; }
+    if ((event.ctrlKey || event.metaKey) && key.toLowerCase() === 'z') { event.preventDefault(); ink.undo(); return; }
     if (event.ctrlKey || event.metaKey || event.altKey) return;
     if (key === 'h' || key === 'H') { setHud((value) => !value); return; }
     if (key === 'l' || key === 'L') { userMove(); setLoop((value) => !value); return; }
@@ -826,7 +829,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
 
   // ----- derived for render -----
   const versionFeedback = useMemo(() => data && version ? topLevel(data.feedback).filter((item) => item.versionId === version.id) : [], [data, version]);
-  const followIds = useMemo(() => follow ? versionFeedback.filter((item) => item.frame === frame).map((item) => item.id) : [], [follow, versionFeedback, frame]);
+  const followIds = useMemo(() => follow ? versionFeedback.filter((item) => feedbackAt(item, frame)).map((item) => item.id) : [], [follow, versionFeedback, frame]);
   const followKey = followIds.join(',');
   // Landing on a frame with feedback (stepping, scrubbing, seeking) brings the feedback tab forward,
   // unless the user is busy editing segments or a path, typing somewhere, or watching playback.
@@ -837,22 +840,28 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
     setTab('feedback');
   }, [followKey]);
   const carried = useMemo(() => data && version && showEarlier ? carriedTodos(data.feedback, data.versions, version) : [], [data, version, showEarlier]);
-  const markers: Marker[] = versionFeedback.filter((item) => item.frame !== null).map((item) => ({ id: item.id, frame: item.frame!, done: item.done, sketch: item.strokes.length > 0 || !!item.image }));
+  const markers: Marker[] = versionFeedback.filter((item) => item.frame !== null).map((item) => ({
+    id: item.id, frame: item.frame!, endFrame: item.endFrame, done: item.done, sketch: item.strokes.length > 0 || !!item.image,
+  }));
+  for (const f of ink.frames) {
+    markers.push({ id: 'ink-' + f, frame: f, done: false, sketch: true, standalone: true });
+  }
   const badges: Record<string, number> = {};
   for (const segment of segments) {
     const keys = new Set(motionKeys(segment));
-    badges[segment.motionId] = versionFeedback.filter((item) => !item.done && (item.frame !== null ? item.frame >= segment.start && item.frame <= segment.end : keys.has(item.motionId ?? ''))).length
+    badges[segment.motionId] = versionFeedback.filter((item) => !item.done && (item.frame !== null ? (item.endFrame ?? item.frame) >= segment.start && item.frame <= segment.end : keys.has(item.motionId ?? ''))).length
       + carried.filter((item) => !item.done && keys.has(item.motionId ?? '')).length;
   }
   const openCount = versionFeedback.filter((item) => !item.done).length + carried.filter((item) => !item.done).length;
   const shownStrokes = playing || !view ? [] : versionFeedback
     .filter((item) => item.frame === frame && item.strokes.length > 0 && (item.viewId === view.id || (item.viewId === null && view.primary)))
-    .map((item) => ({ strokes: item.strokes, highlight: item.id === activeId }));
+    .flatMap((item) => item.strokes);
+  shownStrokes.push(...ink.strokes(view?.id, frame));
   const shownImages = playing || !view ? [] : versionFeedback
     .filter((item) => item.frame === frame && item.image && (item.viewId === view.id || (item.viewId === null && view.primary)))
-    .map((item) => ({ key: item.id, ...item.image!, src: withShare(item.image!.src, shareToken), highlight: item.id === activeId }));
+    .map((item) => ({ key: item.id, ...item.image!, src: withShare(item.image!.src, shareToken) }));
   const liveInk = !view || !version ? [] : Object.entries(live.ink).filter(([, item]) => item.versionId === version.id && item.viewId === view.id && item.frame === frame);
-  if (!playing) for (const [, item] of liveInk) shownStrokes.push({ strokes: item.strokes, highlight: true });
+  if (!playing) for (const [, item] of liveInk) shownStrokes.push(...item.strokes);
   const outOfRange = view && !main.player.covers(frame) ? `${view.name} 시점은 ${main.player.first}–${main.player.last}f 범위만 있습니다` : null;
   const compareOut = compareView && !side.player.covers(side.player.frame) ? `${compareView.name} 시점은 ${side.player.first}–${side.player.last}f 범위만 있습니다` : null;
   const sameVersionCompare = compareVersion?.id === version?.id;
@@ -969,8 +978,8 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
   </header>;
 
   const toolbar = <DrawToolbar canDraw={perms.canComment && !!version} drawing={drawing} tool={tool} onTool={chooseTool} color={color} onColor={setColor}
-    brush={brush} onBrush={setBrush} opacity={opacity} onOpacity={setOpacity} canUndo={pending.length > 0} canRedo={redo.length > 0}
-    onUndo={undoStroke} onRedo={redoStroke} onClear={() => { setPending([]); setRedo([]); }}
+    brush={brush} onBrush={setBrush} opacity={opacity} onOpacity={setOpacity} canUndo={ink.canUndo} canRedo={ink.canRedo}
+    onUndo={ink.undo} onRedo={ink.redo} onClear={ink.clear}
     right={version && <>
       {version && data.versions.length > 1 && <div className="rel" onClick={(event) => event.stopPropagation()}>
         {compareVersion && !sameVersionCompare
@@ -1019,9 +1028,9 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
               width={view.width} height={view.height} outOfRange={outOfRange}
               label={hud ? <><span className="tag">V{version.number}</span>{mainCamera}{mainCut ? <span className="tag">A · {mainCut.start}–{mainCut.end}f</span> : selectedSegment && <span className="tag">{selectedSegment.name}</span>}</> : null}
               readout={hud && split ? `${frame}f` : null} date={hud ? <WorkDate version={version} canEdit={perms.canUpload} onSave={saveWorkDate} /> : null}
-              drawing={drawing} shownStrokes={shownStrokes} shownImages={shownImages} pending={pending} color={color} brush={brush} opacity={opacity} tool={tool}
-              onStroke={(stroke) => { setPending((list) => [...list, stroke]); setRedo([]); }} paintOverlay={paintMain} onPick={pathEdit ? pickPoint : undefined}
-              onDraft={(stroke) => { draft.current = stroke; if (stroke) shareInk(); }}>
+              drawing={drawing && !outOfRange} shownStrokes={shownStrokes} shownImages={shownImages} color={color} brush={brush} opacity={opacity} tool={tool}
+              onStroke={ink.add} paintOverlay={paintMain} onPick={pathEdit ? pickPoint : undefined}
+              onDraft={(stroke) => { draft.current = stroke; shareInk(); }}>
               {pathEdit && <div className="stage-hint"><I.Pen size={12} />{pathLayers.find((layer) => layer.id === pathEdit.id)?.name} · 클릭해서 {frame}f 위치 찍기 <span className="kbd">Del</span> 지우기</div>}
               {live.joined && <div className="live-pill">
                 <span className="live-dot" />
@@ -1032,10 +1041,11 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
                     : <span><b>{live.presenter?.name ?? '발표자'}</b> 님 화면을 따라보는 중 · 내가 움직이면 내 화면으로 바뀌어요</span>}
                 {liveInk.length > 0 && !playing && <span className="muted">· {liveInk.map(([, item]) => item.name).filter(Boolean).join(', ')} 그리는 중</span>}
               </div>}
-              {drawing && <div className="stage-hint"><I.Pen size={12} />{frame}f에 스케치 중 · 코멘트와 함께 등록하세요 <span className="kbd">Esc</span></div>}
+              {ink.error ? <button className="stage-hint ink-error" title={ink.error} onClick={() => void ink.retry()}>스케치 저장 실패 · 다시 시도</button>
+                : (drawing || ink.saving) && <div className="stage-hint ink-status"><I.Pen size={12} />{ink.saving ? '스케치 저장 중…' : frame + 'f · 스케치 자동 저장'}{drawing && <span className="kbd">Esc</span>}</div>}
             </Viewport>
             {compareView && compareVersion && <Viewport style={{ gridArea: 'b' }} src={mediaUrl(compareView.id)} videoRef={side.ref} scrubRef={side.scrubRef} onLoaded={() => side.player.seek(mapToCompare(main.player.frame))}
-              width={compareView.width} height={compareView.height} outOfRange={compareOut} readout={hud ? `${side.player.frame}f` : null} date={hud ? <WorkDate version={compareVersion} canEdit={perms.canUpload} onSave={saveWorkDate} /> : null} paintOverlay={paintSide}
+              width={compareView.width} height={compareView.height} outOfRange={compareOut} readout={hud ? `${side.player.frame}f` : null} date={hud ? <WorkDate version={compareVersion} canEdit={perms.canUpload} onSave={saveWorkDate} /> : null} shownStrokes={ink.strokes(compareView.id, side.player.frame)} paintOverlay={paintSide}
               label={<>
                 <PaneSourceSelect versions={data.versions} references={references} value={compare!} onChange={(sel) => { userMove(); setCompare(sel); }} />
                 <CameraPicker views={compareVersion.views} view={compareView} token={shareToken}
@@ -1045,6 +1055,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
               </>} />}
             {extraPanes.map((pane) => <Viewport key={pane.index} style={{ gridArea: pane.index === 0 ? 'c' : 'd' }} src={mediaUrl(pane.view.id)} videoRef={pane.handle.ref} scrubRef={pane.handle.scrubRef}
               onLoaded={() => pane.handle.player.seek(mapFor(pane.segment, pane.index === 0 ? 'C' : 'D')(main.player.frame))}
+              shownStrokes={ink.strokes(pane.view.id, pane.handle.player.frame)}
               width={pane.view.width} height={pane.view.height} readout={hud ? `${pane.handle.player.frame}f` : null} date={hud ? <WorkDate version={pane.version} canEdit={perms.canUpload} onSave={saveWorkDate} /> : null}
               outOfRange={!pane.handle.player.covers(pane.handle.player.frame) ? `${pane.view.name} 시점은 ${pane.handle.player.first}–${pane.handle.player.last}f 범위만 있습니다` : null}
               label={<>
@@ -1061,7 +1072,14 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
               label={refPaneLabel(pane.sel!, pane.ref, (next) => setExtra((list) => list.map((sel, i) => i === pane.index ? next : sel)), () => closeExtraPane(pane.index), '이 화면 닫기')} />)}
           </div>
           <Timeline frameCount={timelineLength} frame={frame} onSeek={seek} segments={segments} selectedMotion={selectedMotion} onSelectMotion={selectMotion}
-            editing={!!editSegments} onEditStart={pauseAll} onSegmentsChange={setEditSegments} markers={markers} onMarker={setActiveId}
+            editing={!!editSegments} onEditStart={pauseAll} onSegmentsChange={setEditSegments} markers={markers} onMarker={(id) => {
+              const item = versionFeedback.find((f) => f.id === id);
+              if (item) openFeedback(item);
+            }}
+            feedbackRange={commentRange} onFeedbackRange={perms.canComment && !editSegments ? (start, end) => {
+              setTab('feedback');
+              setRangeText(limitFrame(start, rangeBounds) + '~' + limitFrame(end, rangeBounds));
+            } : undefined}
             range={mainCut ?? selectedSegment} badges={badges} />
           {mainCut && <CompareRangesPanel tracks={tracks} frame={frame} change={editCut}
             reset={() => changeCuts({}, fitRange(tracks[0].bounds, selectedSegment).start)} seek={seek} waiting={waitingForDuration} />}
@@ -1112,7 +1130,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
           </div>
           {tab === 'feedback' && <FeedbackPanel data={data} version={{ ...version, segments }} frame={frame} selectedMotion={selectedMotion} activeId={activeId} onOpen={openFeedback}
             follow={follow} onFollowChange={setFollow} followIds={followIds} playing={playing} showEarlier={showEarlier} onShowEarlierChange={setShowEarlier}
-            pendingStrokes={pending.length} onClearStrokes={() => setPending([])} drawing={drawing}
+            rangeText={rangeText} setRangeText={setRangeText} bounds={rangeBounds} range={commentRange} drawing={drawing}
             onToggleDraw={() => { if (drawing) setDrawing(false); else chooseTool(tool); }} onSubmit={submitFeedback} onToggleDone={toggleDone} onDelete={deleteFeedback} onReassign={reassign} composerRef={composerRef} canReassign={perms.canUpload && !editSegments} />}
           {tab === 'segments' && <SegmentsPanel version={version} previous={previous} segments={segments} editing={!!editSegments} canEdit={perms.canUpload}
             selectedMotion={selectedMotion} onSelect={(segment) => selectMotion(segment.motionId)} onChange={setEditSegments} onStartEdit={startEdit}

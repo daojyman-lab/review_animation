@@ -6,7 +6,7 @@ import type { Feedback, Reference, Segment, Trajectory, Version, View, WorkPaylo
 type VersionRow = { id: string; number: number; status: string; published: number; published_at: number | null; created_at: number; created_by: string | null; work_date: string | null };
 type ViewRow = { id: string; version_id: string; name: string; frame_count: number; width: number; height: number; frame_offset: number; is_primary: number; has_thumb: number };
 type SegmentRow = { id: string; version_id: string; motion_id: string; merged_from: string; name: string; start_frame: number; end_frame: number; memo: string; color: number };
-type FeedbackRow = { id: string; version_id: string; view_id: string | null; frame: number | null; motion_id: string | null; parent_id: string | null; text: string; strokes: string;
+type FeedbackRow = { id: string; version_id: string; view_id: string | null; frame: number | null; end_frame: number | null; motion_id: string | null; parent_id: string | null; text: string; strokes: string;
   author_id: string | null; guest_name: string | null; source: string | null; image: string | null; done: number; done_version_id: string | null; created_at: number };
 type RefRow = { id: string; motion_id: string | null; version_id: string | null; kind: Reference['kind']; title: string; url: string; start_sec: number | null; end_sec: number | null; embeddable: number };
 
@@ -42,7 +42,7 @@ export function mapSegment(row: SegmentRow): Segment {
     end: row.end_frame, memo: row.memo, color: row.color };
 }
 
-export function workPayload(workId: string, access: Access, guestName: string | null = null): WorkPayload {
+export function workPayload(workId: string, access: Access, sketchOwner: string, guestName: string | null = null): WorkPayload {
   const work = get<{ id: string; name: string; project_id: string; folder_id: string | null }>('SELECT * FROM works WHERE id = ?', workId)!;
   const project = projectRow(work.project_id)!;
   const settings = settingsOf(project);
@@ -83,13 +83,19 @@ export function workPayload(workId: string, access: Access, guestName: string | 
   const names = userNames([...new Set(feedbackRows.map((row) => row.author_id).filter((value): value is string => !!value))]);
   const viewerId = access.kind === 'member' ? access.user.id : null;
   const feedback: Feedback[] = feedbackRows.map((row) => ({
-    id: row.id, versionId: row.version_id, viewId: row.view_id, frame: row.frame, motionId: row.motion_id, parentId: row.parent_id,
+    id: row.id, versionId: row.version_id, viewId: row.view_id, frame: row.frame, endFrame: row.end_frame, motionId: row.motion_id, parentId: row.parent_id,
     text: row.text, strokes: JSON.parse(row.strokes), author: row.author_id ? names.get(row.author_id) ?? '팀원' : `${row.guest_name ?? '외부 리뷰어'}`,
     external: row.author_id === null && !row.source, source: row.source === 'syncsketch' || row.source === 'discord' ? row.source : null,
     image: imageOf(row.id, row.image),
     mine: viewerId !== null ? row.author_id === viewerId : (row.author_id === null && !row.source && !!guestName && row.guest_name === guestName),
     done: !!row.done, doneVersionId: row.done_version_id, createdAt: row.created_at,
   }));
+
+  const sketches = versionIds.length ? all<{ id: string; view_id: string; frame: number; owner: string; stroke: string }>(
+    `SELECT s.* FROM frame_sketches s JOIN views v ON v.id = s.view_id
+     WHERE v.version_id IN (${placeholders(versionIds.length)}) ORDER BY s.created_at, s.rowid`, ...versionIds)
+    .filter((s) => !guest || settings.showTeamFeedback || s.owner.startsWith('guest:'))
+    .map((s) => ({ id: s.id, viewId: s.view_id, frame: s.frame, stroke: JSON.parse(s.stroke), mine: s.owner === sketchOwner })) : [];
 
   const references: Reference[] = all<RefRow>('SELECT * FROM refs WHERE work_id = ? ORDER BY sort, created_at', workId)
     // Guests only see references for the versions they can see, plus shared ones.
@@ -104,6 +110,7 @@ export function workPayload(workId: string, access: Access, guestName: string | 
     work: { id: work.id, name: work.name, folderPath: folderPath(work.folder_id) },
     versions,
     feedback,
+    sketches,
     references,
     permissions: {
       member,

@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { FPS as REF_FPS, type Reference, type Segment } from '@/lib/types';
+import { ZoomSurface } from './zoom-surface';
 import { alignedFrame, type FrameRange } from './compare-ranges';
 import { withShare } from '../api';
 import { External, Film, Globe, Image as ImageIcon, Pen, Trash, X, Youtube } from '../icons';
@@ -122,6 +123,7 @@ export function VideoLoop({ src, start, end, sync = null, onDuration }: ClipOpti
   const [paused, setPaused] = useState(false);
   const [frame, setFrame] = useState(0);
   const [ready, setReady] = useState(false);
+  const [ratio, setRatio] = useState<number>();
   const synced = !!sync;
   const comparing = !!sync?.range;
   const from = start ?? 0;
@@ -197,9 +199,14 @@ export function VideoLoop({ src, start, end, sync = null, onDuration }: ClipOpti
     event.stopPropagation();
   };
 
+  const clip = <video ref={video} src={src} muted autoPlay={!synced} playsInline preload="auto" onClick={toggle}
+    onLoadedMetadata={(e) => {
+      const el = e.currentTarget;
+      if (el.videoHeight) setRatio(el.videoWidth / el.videoHeight);
+      onDuration?.(el.duration);
+    }} />;
   return <div className={`ref-video${synced ? ' synced' : ''}`} tabIndex={synced ? -1 : 0} onKeyDown={onKey}>
-    <video ref={video} src={src} muted autoPlay={!synced} playsInline preload="auto" onClick={toggle}
-      onLoadedMetadata={(e) => onDuration?.(e.currentTarget.duration)} />
+    {onDuration ? <ZoomSurface ratio={ratio}>{clip}</ZoomSurface> : clip}
     {!synced && <div className="ref-video-speed">{[0.25, 0.5, 1].map((value) =>
       <button key={value} className={`btn sm${rate === value ? ' active' : ''}`} onClick={() => setRate(value)}>{value}x</button>)}
     </div>}
@@ -224,8 +231,8 @@ export function RefPane({ item, token, label, sync, style, onDuration }: {
   return <div className="viewport ref-pane" style={style}>
     <div className="viewport-label">{label}</div>
     <div className="ref-pane-body">
-      {item.kind === 'youtube' && <YouTubeLoop key={item.id} videoId={item.url} start={item.start} end={item.end} sync={sync} onDuration={metadata} />}
-      {item.kind === 'image' && <img src={withShare(item.url, token)} alt={item.title} />}
+      {item.kind === 'youtube' && <ZoomSurface key={item.id} interactive><YouTubeLoop videoId={item.url} start={item.start} end={item.end} sync={sync} onDuration={metadata} /></ZoomSurface>}
+      {item.kind === 'image' && <ZoomSurface key={item.id}><img src={withShare(item.url, token)} alt={item.title} draggable={false} /></ZoomSurface>}
       {item.kind === 'video' && <VideoLoop key={item.id} src={withShare(item.url, token)} start={item.start} end={item.end} sync={sync} onDuration={metadata} />}
       {item.kind === 'link' && (item.embeddable
         ? <iframe src={item.url} title={item.title} sandbox="allow-scripts allow-same-origin allow-popups" />

@@ -63,9 +63,9 @@ export function DrawToolbar({ canDraw, drawing, tool, onTool, color, onColor, br
         <input type="range" min={1} max={40} step={1} value={brush} onChange={(event) => onBrush(Number(event.target.value))} aria-label="브러시 크기" />
         <span className="tool-value">{brush}</span>
       </label>
-      <label className="tool-slider" title="투명도">
-        <span className="tool-label">투명도</span>
-        <input type="range" min={10} max={100} step={5} value={Math.round(opacity * 100)} onChange={(event) => onOpacity(Number(event.target.value) / 100)} aria-label="투명도" />
+      <label className="tool-slider" title="불투명도">
+        <span className="tool-label">불투명도</span>
+        <input type="range" min={10} max={100} step={5} value={Math.round(opacity * 100)} onChange={(event) => onOpacity(Number(event.target.value) / 100)} aria-label="불투명도" />
         <span className="tool-value">{Math.round(opacity * 100)}%</span>
       </label>
       <div className="tool-sep" />
@@ -80,7 +80,7 @@ export function DrawToolbar({ canDraw, drawing, tool, onTool, color, onColor, br
       <div className="tool-group">
         <button className="tool-btn" onClick={onUndo} disabled={!canUndo} title="되돌리기 (Ctrl+Z)"><I.Undo size={15} /></button>
         <button className="tool-btn" onClick={onRedo} disabled={!canRedo} title="다시 실행 (Ctrl+Shift+Z)"><I.Redo size={15} /></button>
-        <button className="tool-btn" onClick={onClear} disabled={!canUndo} title="그린 스케치 모두 지우기"><I.Eraser size={15} /></button>
+        <button className="tool-btn" onClick={onClear} disabled={!canUndo} title="이 프레임에서 내가 그린 스케치 지우기"><I.Eraser size={15} /></button>
       </div>
     </>}
     <span className="spacer" />

@@ -2,13 +2,16 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Feedback, Segment, Version, WorkPayload } from '@/lib/types';
+import type { FrameRange } from './compare-ranges';
+import { frameLabel } from './feedback-range';
 import { timeAgo } from '../api';
 import { Avatar } from '../ui';
-import { Check, Pen, Reply, Trash, X } from '../icons';
+import { Check, Pen, Reply, Trash } from '../icons';
 import { carriedTodos, orphanTodos, repliesOf, segmentAt, topLevel } from './logic';
 
 type Filter = 'all' | 'open' | 'done';
-type Scope = 'frame' | 'motion' | 'version';
+type Scope = 'frame' | 'range' | 'motion' | 'version';
+export type FeedbackInput = { text: string; scope: Scope; parentId?: string; range?: FrameRange };
 
 const isGeneral = (item: Feedback) => item.frame === null && !item.motionId;
 
@@ -19,11 +22,13 @@ type Props = {
   selectedMotion: string | null;
   activeId: string | null;
   onOpen: (item: Feedback) => void;
-  pendingStrokes: number;
-  onClearStrokes: () => void;
+  bounds: FrameRange;
+  range: FrameRange | null;
+  rangeText: string | null;
+  setRangeText: (text: string | null) => void;
   onToggleDraw: () => void;
   drawing: boolean;
-  onSubmit: (input: { text: string; scope: Scope; parentId?: string }) => Promise<boolean>;
+  onSubmit: (input: FeedbackInput) => Promise<boolean>;
   onToggleDone: (item: Feedback) => void;
   onDelete: (item: Feedback) => void;
   onReassign: (item: Feedback, motionId: string) => void;
@@ -39,7 +44,7 @@ type Props = {
   onShowEarlierChange: (value: boolean) => void;
 };
 
-export function FeedbackPanel({ data, version, frame, selectedMotion, activeId, onOpen, pendingStrokes, onClearStrokes, onToggleDraw, drawing, onSubmit,
+export function FeedbackPanel({ data, version, frame, selectedMotion, activeId, onOpen, bounds, range, rangeText, setRangeText, onToggleDraw, drawing, onSubmit,
   onToggleDone, onDelete, onReassign, composerRef, canReassign, follow, onFollowChange, followIds, playing, showEarlier, onShowEarlierChange }: Props) {
   const [filter, setFilter] = useState<Filter>('all');
   const [onlyMotion, setOnlyMotion] = useState(false);
@@ -56,7 +61,11 @@ export function FeedbackPanel({ data, version, frame, selectedMotion, activeId, 
     return null;
   };
   const segmentHere = segmentAt(version.segments, frame);
-  const effectiveScope: Scope = scope === 'version' ? 'version' : scope === 'motion' && segmentHere ? 'motion' : 'frame';
+  function chooseScope(next: Scope) {
+    setRangeText(next === 'range' ? frame + '~' + frame : null);
+    setScope(next === 'range' ? 'frame' : next);
+  }
+  const effectiveScope: Scope = rangeText !== null ? 'range' : scope === 'version' ? 'version' : scope === 'motion' && segmentHere ? 'motion' : 'frame';
 
   const own = useMemo(() => {
     const items = topLevel(data.feedback).filter((item) => item.versionId === version.id);
@@ -69,8 +78,9 @@ export function FeedbackPanel({ data, version, frame, selectedMotion, activeId, 
   const orphans = showEarlier ? allOrphans : [];
   const earlierCount = allCarried.length + allOrphans.length;
 
+  const selected = version.segments.find((s) => s.motionId === selectedMotion);
   const pass = (item: Feedback) => (filter === 'all' || (filter === 'open' ? !item.done : item.done))
-    && (!onlyMotion || !selectedMotion || item.motionId === selectedMotion || (item.frame !== null && segmentAt(version.segments, item.frame)?.motionId === selectedMotion));
+    && (!onlyMotion || !selectedMotion || item.motionId === selectedMotion || (item.frame !== null && selected && item.frame <= selected.end && (item.endFrame ?? item.frame) >= selected.start));
   const general = own.filter(isGeneral);
   const visibleGeneral = general.filter((item) => filter === 'all' || (filter === 'open' ? !item.done : item.done));
   const visibleOwn = own.filter((item) => !isGeneral(item)).filter(pass);
@@ -96,9 +106,9 @@ export function FeedbackPanel({ data, version, frame, selectedMotion, activeId, 
 
   async function submit() {
     if (busy) return;
-    if (!text.trim() && (effectiveScope === 'version' || pendingStrokes === 0)) return;
+    if (!text.trim() || (effectiveScope === 'range' && !range)) return;
     setBusy(true);
-    const ok = await onSubmit({ text, scope: effectiveScope });
+    const ok = await onSubmit({ text, scope: effectiveScope, range: range ?? undefined });
     setBusy(false);
     if (ok) setText('');
   }
@@ -124,7 +134,7 @@ export function FeedbackPanel({ data, version, frame, selectedMotion, activeId, 
       {visibleCarried.length > 0 && <div className="side-section">
         <h4>이전 버전에서 이어진 할 일 <span className="n">{visibleCarried.length}</span></h4>
         {visibleCarried.map((item) => <Item key={item.id} item={item} data={data} active={activeId === item.id} onOpen={onOpen} carried
-          originLabel={`${versionName(item.versionId)}${item.frame !== null ? ` · ${item.frame}f` : ''}`} motionLabel={motionName(item.motionId)}
+          originLabel={`${versionName(item.versionId)}${item.frame !== null ? ` · ${frameLabel(item)}` : ''}`} motionLabel={motionName(item.motionId)}
           reassign={canReassign && version.segments.length > 1 ? { segments: version.segments, onPick: (motionId) => onReassign(item, motionId) } : undefined}
           onToggleDone={onToggleDone} onDelete={onDelete} onReply={(parentId, value) => onSubmit({ text: value, scope: 'frame', parentId })} />)}
       </div>}
@@ -134,7 +144,7 @@ export function FeedbackPanel({ data, version, frame, selectedMotion, activeId, 
           <h3>{own.length > general.length ? '조건에 맞는 피드백이 없습니다' : '아직 프레임 피드백이 없습니다'}</h3>
           {own.length === general.length && data.permissions.canComment && <span>프레임을 고르고 아래에 코멘트를 남기거나 <span className="kbd">D</span> 로 스케치하세요.</span>}
         </div>}
-        {visibleOwn.map((item) => <Item key={item.id} item={item} data={data} active={activeId === item.id} here={lit.includes(item.id)} onOpen={onOpen}
+        {visibleOwn.map((item) => <Item key={item.id} item={item} data={data} active={activeId === item.id} here={item.endFrame != null ? followIds.includes(item.id) : lit.includes(item.id)} onOpen={onOpen}
           motionLabel={item.frame === null ? motionName(item.motionId) : null}
           onToggleDone={onToggleDone} onDelete={onDelete} onReply={(parentId, value) => onSubmit({ text: value, scope: 'frame', parentId })} />)}
       </div>
@@ -142,7 +152,7 @@ export function FeedbackPanel({ data, version, frame, selectedMotion, activeId, 
         <h4 style={{ color: 'var(--warn)' }}>연결할 구간이 없는 할 일 <span className="n">{orphans.length}</span></h4>
         <p className="hint" style={{ margin: '0 0 8px' }}>구간이 나뉘거나 삭제되어 이어갈 곳이 없는 미해결 피드백입니다. 이어갈 구간을 골라 주세요.</p>
         {orphans.map((item) => <div key={item.id} className="fb" onClick={() => onOpen(item)}>
-          <div className="fb-tags"><span className="frame-tag origin">{versionName(item.versionId)}{item.frame !== null ? ` · ${item.frame}f` : ''}</span>
+          <div className="fb-tags"><span className="frame-tag origin">{versionName(item.versionId)}{item.frame !== null ? ` · ${frameLabel(item)}` : ''}</span>
             <span className="frame-tag seg-tag">{motionName(item.motionId) ?? '삭제된 구간'}</span><b style={{ fontSize: 12 }}>{item.author}</b></div>
           <div className="fb-text">{item.text || '(스케치)'}</div>
           <select className="select sm" value="" onClick={(event) => event.stopPropagation()} onChange={(event) => event.target.value && onReassign(item, event.target.value)}>
@@ -154,20 +164,28 @@ export function FeedbackPanel({ data, version, frame, selectedMotion, activeId, 
     </div>
     {data.permissions.canComment && <div className="composer">
       <div className="composer-meta">
-        <button className="target-chip" aria-pressed={effectiveScope === 'version'} onClick={() => setScope('version')}
+        <button className="target-chip" aria-pressed={effectiveScope === 'version'} onClick={() => chooseScope('version')}
           title="프레임 지정 없이 이 버전 전체에 대한 코멘트">{versionName(version.id)} 전체</button>
-        <button className="target-chip" aria-pressed={effectiveScope === 'frame'} onClick={() => setScope('frame')}>{frame}f 프레임</button>
-        <button className="target-chip" aria-pressed={effectiveScope === 'motion'} disabled={!segmentHere} onClick={() => setScope('motion')}
-          title={segmentHere ? '동작 전체에 대한 코멘트' : '이 프레임은 구간 밖입니다'}>{segmentHere ? `구간 · ${segmentHere.name}` : '구간 없음'}</button>
+        <button className="target-chip" aria-pressed={effectiveScope === 'frame'} onClick={() => chooseScope('frame')}>{frame}f 프레임</button>
+        <button className="target-chip" aria-pressed={effectiveScope === 'range'} onClick={() => chooseScope('range')}
+          title="시작~끝 프레임 입력 또는 타임라인에서 Shift+드래그">범위</button>
+        <button className="target-chip" aria-pressed={effectiveScope === 'motion'} disabled={!segmentHere} onClick={() => chooseScope('motion')}
+          title={segmentHere ? '동작 전체에 대한 코멘트' : '이 프레임은 구간 밖입니다'}>{segmentHere ? segmentHere.name : '구간 없음'}</button>
         <span className="spacer" />
-        {effectiveScope !== 'version' && <button className={`btn sm${drawing ? ' active' : ''}`} onClick={onToggleDraw} title="스케치 (D)"><Pen size={13} />{pendingStrokes ? `${pendingStrokes}획` : '스케치'}</button>}
-        {effectiveScope !== 'version' && pendingStrokes > 0 && <button className="btn ghost icon sm" onClick={onClearStrokes} title="스케치 지우기"><X size={13} /></button>}
+        <button className={`btn sm icon${drawing ? ' active' : ''}`} onClick={onToggleDraw} title="스케치 자동 저장 (D)" aria-label="스케치"><Pen size={13} /></button>
       </div>
-      <textarea ref={composerRef} className="textarea" placeholder={effectiveScope === 'version' ? `프레임 지정 없이 ${versionName(version.id)} 전체에 대한 코멘트…` : effectiveScope === 'frame' ? `${frame}f에 코멘트 남기기…` : `${segmentHere?.name} 구간 전체에 대한 코멘트…`}
+      {rangeText !== null && <div className="feedback-range">
+        <input className="input sm mono" aria-label="피드백 프레임 범위" title="예시 183~185"  placeholder="183~185" value={rangeText} aria-invalid={!range}
+          onFocus={(e) => e.target.select()} onChange={(e) => setRangeText(e.target.value)} />
+        <button className="btn sm" disabled={!range || frame < bounds.start || frame > bounds.end}
+          onClick={() => range && setRangeText(Math.min(range.start, frame) + '~' + Math.max(range.start, frame))}>현재까지</button>
+        <span className="hint">{range ? (range.end - range.start + 1) + '프레임' : bounds.start + '~' + bounds.end + 'f 안에서 입력'}</span>
+      </div>}
+      <textarea ref={composerRef} className="textarea" placeholder={effectiveScope === 'range' ? '선택한 프레임 범위에 코멘트 남기기…' : effectiveScope === 'version' ? `프레임 지정 없이 ${versionName(version.id)} 전체에 대한 코멘트…` : effectiveScope === 'frame' ? `${frame}f에 코멘트 남기기…` : `${segmentHere?.name} 구간 전체에 대한 코멘트…`}
         value={text} onChange={(event) => setText(event.target.value)}
         onKeyDown={(event) => { if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void submit(); } if (event.key === 'Escape') event.currentTarget.blur(); }} />
       <div className="row"><span className="hint">Ctrl+Enter로 등록</span><span className="spacer" />
-        <button className="btn primary sm" disabled={busy || (!text.trim() && (effectiveScope === 'version' || pendingStrokes === 0))} onClick={() => void submit()}>등록</button></div>
+        <button className="btn primary sm" disabled={busy || !text.trim() || (effectiveScope === 'range' && !range)} onClick={() => void submit()}>등록</button></div>
     </div>}
   </>;
 }
@@ -197,7 +215,7 @@ function Item({ item, data, active, here, onOpen, carried, originLabel, motionLa
     </div>
     <div className="fb-tags">
       {carried && originLabel && <span className="frame-tag origin" title="작성된 버전과 프레임">{originLabel}</span>}
-      {!carried && item.frame !== null && <span className="frame-tag">{item.frame}f</span>}
+      {!carried && item.frame !== null && <span className="frame-tag">{frameLabel(item)}</span>}
         {camera && <span className="frame-tag seg-tag">{camera.name}</span>}
       {motionLabel && <span className="frame-tag seg-tag">{carried ? motionLabel : `구간 · ${motionLabel}`}</span>}
       {(item.strokes.length > 0 || item.image) && <span className="frame-tag seg-tag"><Pen size={11} />&nbsp;스케치</span>}

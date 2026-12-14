@@ -2,11 +2,12 @@ import { requireMember, tokenFrom, workAccess } from '@/lib/access';
 import { all, get, run } from '@/lib/db';
 import { body, fail, handler, str } from '@/lib/http';
 import { removeMedia } from '@/lib/media';
+import { sketchOwner } from '@/lib/sketches';
 import { workPayload } from '@/lib/payload';
 
 export const GET = handler<{ id: string }>(async (request, { id }) => {
   const access = await workAccess(id, tokenFrom(request));
-  return workPayload(id, access, new URL(request.url).searchParams.get('guest'));
+  return workPayload(id, access, await sketchOwner(access), new URL(request.url).searchParams.get('guest'));
 });
 
 export const PATCH = handler<{ id: string }>(async (request, { id }) => {
