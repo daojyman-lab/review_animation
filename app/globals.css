@@ -370,6 +370,10 @@ input[type="checkbox"] { accent-color: var(--accent-2); width: 15px; height: 15p
 
 /* References */
 .ref-dock { width: 300px; border-left: 1px solid var(--line); background: var(--bg-2); overflow: auto; display: flex; flex-direction: column; gap: 10px; padding: 10px; }
+.ref-dock-head { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--text-2); margin: -2px -2px 0 2px; }
+.ref-dock-rail { width: 30px; border: 0; border-left: 1px solid var(--line); background: var(--bg-2); color: var(--text-2); cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 10px 0; font: 600 12px var(--font); }
+.ref-dock-rail span { writing-mode: vertical-rl; letter-spacing: 1px; }
+.ref-dock-rail:hover { background: var(--panel); color: var(--text); }
 .ref-card { border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; background: var(--panel); }
 .ref-card-head { display: flex; align-items: center; gap: 6px; padding: 6px 8px 6px 10px; font-size: 12px; font-weight: 600; border-bottom: 1px solid var(--line); }
 .ref-card-head span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
@@ -480,3 +484,17 @@ details.hint > summary { cursor: pointer; }
 .work-date.editable:hover { border-color: var(--accent); }
 .work-date-input { pointer-events: auto; height: 26px; width: 150px; font-size: 12px; padding: 0 6px; }
 .seg-copy { border: 1px dashed var(--line); border-radius: var(--radius); padding: 10px 12px; display: grid; gap: 8px; margin-bottom: 12px; background: var(--bg-2); }
+
+/* A reference filling a split-screen pane. */
+.ref-pane { display: flex; flex-direction: column; place-items: stretch; }
+.ref-pane-body { flex: 1; min-height: 0; display: flex; flex-direction: column; background: #000; }
+.ref-pane-body > img { flex: 1; min-height: 0; width: 100%; height: 100%; object-fit: contain; }
+.ref-pane-body > .yt, .ref-pane-body > iframe { flex: 1; width: 100%; min-height: 0; border: 0; }
+.ref-pane-body > .yt iframe { width: 100%; height: 100%; display: block; }
+.ref-pane-body > .empty { flex: 1; }
+.ref-pane .ref-video { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.ref-pane .ref-video video { flex: 1; min-height: 0; max-height: none; height: 100%; object-fit: contain; }
+.ref-pane .ref-video-bar { border-bottom: 0; border-top: 1px solid var(--line); background: var(--bg-2); }
+.ref-pane .ref-video-speed { top: 10px; right: 10px; }
+.ref-video.synced video { cursor: default; }
+.pane-version.ref { color: var(--accent); }
