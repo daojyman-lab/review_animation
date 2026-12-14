@@ -11,18 +11,19 @@ import { Timeline, type Marker } from './timeline';
 import { Viewport } from './viewport';
 import { FeedbackPanel } from './feedback-panel';
 import { SegmentsPanel } from './segments-panel';
-import { moveId, RefCard, ReferencesPanel, useDragReorder, type RefPatch } from './references';
+import { moveId, RefCard, RefPane, ReferencesPanel, useDragReorder, type RefPatch } from './references';
 import { AddViewDialog, NewVersionDialog } from './upload-dialogs';
 
 import { TrajectoryPanel, MaxImportDialog, type TrajectoryEdit } from './trajectory-panel';
 import { layersForView, paintTrajectory, PATH_COLORS, type PathRange } from './trajectory';
-import { useLive, type LiveState } from './live';
+import { useLive, type LivePane, type LiveState } from './live';
 import { DrawToolbar, LayoutPicker, SKETCH_COLORS, layoutOf, type LayoutId } from './draw-toolbar';
 import { addSegmentAt, carriedTodos, motionKeys, segmentAt, segmentForMotion, splitSegments, topLevel } from './logic';
 
 const viewUploadFailed = (names: string[]) => `초안은 만들었지만 ${names.join(', ')} 시점을 올리지 못했습니다. ⋯ 메뉴에서 다시 추가해 주세요.`;
 const HUD_KEY = 'fr_hud';
 const FOLLOW_KEY = 'fr_follow_feedback';
+const DOCK_KEY = 'fr_ref_dock';
 const isoDate = (ms: number) => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const SPEEDS = [0.1, 0.25, 0.5, 1, 1.5, 2];
 const GUEST_KEY = 'fr_guest_name';
@@ -35,7 +36,8 @@ type Props = {
 };
 
 type Tab = 'feedback' | 'segments' | 'refs' | 'paths';
-type PaneSel = { versionId: string; viewId: string | null };
+/** A split-screen pane: a version/camera view, or a reference when `refId` is set. */
+type PaneSel = LivePane;
 /** When a pane is removed from a split layout, fall back to this one. */
 const FEWER: Record<number, LayoutId> = { 1: '1', 2: '2h', 3: '3l' };
 
@@ -46,7 +48,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
   const [loadError, setLoadError] = useState('');
   const [versionId, setVersionId] = useState<string | null>(null);
   const [viewId, setViewId] = useState<string | null>(null);
-  const [compare, setCompare] = useState<{ versionId: string; viewId: string | null } | null>(null);
+  const [compare, setCompare] = useState<PaneSel | null>(null);
   const [selectedMotion, setSelectedMotion] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>('feedback');
   const [loop, setLoop] = useState(true);
@@ -78,7 +80,10 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
   const [advance, setAdvance] = useState(1);
   const [savingPath, setSavingPath] = useState(false);
   const [menu, setMenu] = useState<'more' | 'status' | 'compare' | 'live' | 'layout' | 'version' | null>(null);
-  const [dockOpen, setDockOpen] = useState(true);
+  /** Reference dock next to the video; folding it is remembered on this computer. */
+  const [dockOpen, setDockOpenState] = useState(true);
+  useEffect(() => { if (localStorage.getItem(DOCK_KEY) === '0') setDockOpenState(false); }, []);
+  const setDockOpen = (value: boolean) => { setDockOpenState(value); localStorage.setItem(DOCK_KEY, value ? '1' : '0'); };
   const [refHidden, setRefHidden] = useState<Set<string>>(new Set());
   const [refShown, setRefShown] = useState<Set<string>>(new Set());
   const [guestName, setGuestName] = useState<string | null>(null);
@@ -142,21 +147,28 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
   const selectedSegment = segments.find((segment) => segment.motionId === selectedMotion) ?? null;
   /** Resolve a split-screen pane choice to its version, camera view and the segment matching the selected motion. */
   const resolvePane = (sel: PaneSel | null | undefined) => {
+    if (sel?.refId) return { version: null, view: null, segment: undefined, ref: data?.references.find((item) => item.id === sel.refId) ?? null, refSync: sel.refSync !== false };
     const paneVersion = sel && data ? data.versions.find((v) => v.id === sel.versionId) ?? null : null;
     const paneView = paneVersion ? paneVersion.views.find((v) => v.id === sel?.viewId)
       ?? paneVersion.views.find((v) => v.name === view?.name) ?? paneVersion.views.find((v) => v.primary) ?? paneVersion.views[0] : null;
     const paneSegment = paneVersion ? segmentForMotion(paneVersion, selectedMotion) ?? (selectedSegment ? paneVersion.segments.find((s) => selectedSegment.mergedFrom.includes(s.motionId)) : undefined) : undefined;
-    return { version: paneVersion, view: paneView ?? null, segment: paneSegment };
+    return { version: paneVersion, view: paneView ?? null, segment: paneSegment, ref: null, refSync: false };
   };
   const comparePane = resolvePane(compare);
   const compareVersion = comparePane.version;
   const compareView = comparePane.view;
   const compareSegment = comparePane.segment;
-  const activeLayout = layoutOf(compareView ? (layout === '1' ? '2h' : layout) : '1');
+  const compareRef = comparePane.ref;
+  /** The screen is split: pane B shows another version/view or a reference. */
+  const split = !!compareView || !!compareRef;
+  const activeLayout = layoutOf(split ? (layout === '1' ? '2h' : layout) : '1');
   /** Panes C and D of 3- and 4-pane layouts. */
-  const extraPanes = compareView ? [third, fourth].slice(0, Math.max(0, activeLayout.panes - 2))
-    .map((handle, index) => ({ handle, index, sel: extra[index], ...resolvePane(extra[index]) }))
-    .filter((pane): pane is typeof pane & { version: Version; view: NonNullable<typeof pane.view> } => !!pane.version && !!pane.view) : [];
+  const extraAll = split ? [third, fourth].slice(0, Math.max(0, activeLayout.panes - 2))
+    .map((handle, index) => ({ handle, index, sel: extra[index], ...resolvePane(extra[index]) })) : [];
+  const extraPanes = extraAll.filter((pane): pane is typeof pane & { version: Version; view: NonNullable<typeof pane.view> } => !!pane.version && !!pane.view);
+  const extraRefPanes = extraAll.filter((pane): pane is typeof pane & { ref: Reference } => !!pane.ref);
+  /** References currently filling a split pane; the dock leaves them out so they don't play twice. */
+  const paneRefIds = new Set([compareRef?.id, ...extraRefPanes.map((pane) => pane.ref.id)].filter(Boolean));
   const frame = main.player.frame;
   const playing = main.player.playing || side.player.playing || extraPanes.some((pane) => pane.handle.player.playing);
 
@@ -165,7 +177,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
     main.player.frameCount = view.frameCount;
     main.player.offset = view.offset;
     main.player.range = selectedSegment ? { start: selectedSegment.start, end: selectedSegment.end } : { start: 0, end: frameCount - 1 };
-    main.player.loop = compareView ? false : loop;
+    main.player.loop = compareView || extraPanes.length ? false : loop;
   }
   if (compareView && compareVersion) {
     side.player.frameCount = compareView.frameCount;
@@ -182,7 +194,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
 
   // Grouped playback in compare mode: each side stops at its own segment end; loop restarts both together.
   useEffect(() => {
-    if (!compareView || !group.current) return;
+    if (!followers.length || !group.current) return;
     if (!followers.some((p) => p.player.playing) && !main.player.playing) {
       if (loop) { main.player.play(); for (const p of followers) p.player.play(); }
       else group.current = false;
@@ -196,7 +208,9 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
   };
   const mapToCompare = mapFor(compareSegment);
   /** Every pane that follows the main one in a split layout. */
-  const followers = compareView ? [{ player: side.player, map: mapToCompare }, ...extraPanes.map((pane) => ({ player: pane.handle.player, map: mapFor(pane.segment) }))] : [];
+  const followers = [...(compareView ? [{ player: side.player, map: mapToCompare }] : []), ...extraPanes.map((pane) => ({ player: pane.handle.player, map: mapFor(pane.segment) }))];
+  /** Synced reference videos follow the main playhead, restarting their loop at the selected motion's first frame. */
+  const refSync = { frame, base: selectedSegment?.start ?? 0, playing: main.player.playing, rate: main.player.rate };
 
   const seek = useCallback((target: number) => {
     const clamped = Math.max(0, Math.min(frameCount - 1 + (view?.offset ?? 0), Math.round(target)));
@@ -260,6 +274,8 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
     for (const item of version.views) if (item.id !== view.id) push(version, item.id);
     for (const v of others) push(v, v.views.find((item) => item.name === view.name)?.id ?? null);
     for (const v of others) for (const item of v.views) push(v, item.id);
+    // Once every version and view is on screen, fill the rest with this version's references.
+    for (const item of data.references) if (!item.versionId || item.versionId === version.id) list.push({ versionId: '', viewId: null, refId: item.id });
     return list;
   }
   function applyLayout(id: LayoutId) {
@@ -270,7 +286,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
     const used: PaneSel[] = [];
     const candidates = paneCandidates();
     const take = (): PaneSel => {
-      const next = candidates.find((item) => !used.some((u) => u.versionId === item.versionId && u.viewId === item.viewId)) ?? { versionId: version!.id, viewId: view!.id };
+      const next = candidates.find((item) => !used.some((u) => u.versionId === item.versionId && u.viewId === item.viewId && (u.refId ?? null) === (item.refId ?? null))) ?? { versionId: version!.id, viewId: view!.id };
       used.push(next);
       return next;
     };
@@ -312,13 +328,14 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
       if (hiddenWarned.current !== state.versionId) { hiddenWarned.current = state.versionId; toast('발표자가 보고 있는 버전은 이 화면에서 볼 수 없습니다.', true); }
       return;
     }
-    const nextCompare = state.compare && data.versions.some((v) => v.id === state.compare!.versionId) ? state.compare : null;
+    const validPane = (sel: PaneSel) => sel.refId ? data.references.some((item) => item.id === sel.refId) : data.versions.some((v) => v.id === sel.versionId);
+    const nextCompare = state.compare && validPane(state.compare) ? state.compare : null;
     if (state.versionId !== versionId) { setPending([]); setRedo([]); setDrawing(false); setVersionId(state.versionId); }
     setViewId(state.viewId);
-    setCompare((current) => current?.versionId === nextCompare?.versionId && current?.viewId === nextCompare?.viewId ? current : nextCompare);
+    setCompare((current) => JSON.stringify(current) === JSON.stringify(nextCompare) ? current : nextCompare);
     if (nextCompare) {
       if (state.layout && state.layout !== layout) setLayout(state.layout);
-      const nextExtra = (state.extra ?? []).filter((sel) => data.versions.some((v) => v.id === sel.versionId));
+      const nextExtra = (state.extra ?? []).filter(validPane);
       if (JSON.stringify(nextExtra) !== JSON.stringify(extra)) setExtra(nextExtra);
     }
     setSelectedMotion(state.motion);
@@ -331,7 +348,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
   function applyPlayback() {
     const state = remotePlayback.current;
     if (!state || !version || !view || version.id !== state.versionId || view.id !== state.viewId) return;
-    if (!!state.compare !== !!compareView || selectedMotion !== state.motion) return;
+    if (!!state.compare !== split || selectedMotion !== state.motion) return;
     const ready = (video: HTMLVideoElement | null) => !!video && video.readyState >= 1;
     if (!ready(main.player.video) || followers.some((p) => !ready(p.player.video))) return;
     remotePlayback.current = null;
@@ -548,6 +565,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
   const references = data?.references ?? [];
   const relevantRef = (item: Reference) => (!item.versionId || item.versionId === version?.id) && (!item.motionId || item.motionId === selectedMotion || (selectedSegment?.mergedFrom.includes(item.motionId) ?? false));
   const visibleRefs = references.filter((item) => refShown.has(item.id) || (relevantRef(item) && !refHidden.has(item.id)));
+  const dockRefs = visibleRefs.filter((item) => !paneRefIds.has(item.id));
   const toggleRef = (id: string) => {
     const visible = visibleRefs.some((item) => item.id === id);
     setRefHidden((set) => { const next = new Set(set); if (visible) next.add(id); else next.delete(id); return next; });
@@ -727,6 +745,15 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
   if (!data) return <div className="empty" style={{ height: '100vh' }}><span>불러오는 중…</span></div>;
 
   const perms = data.permissions;
+  /** Top-left controls of a split pane that shows a reference. */
+  const refPaneLabel = (sel: PaneSel, item: Reference, change: (sel: PaneSel) => void, close: () => void, closeTitle: string) => <>
+    <PaneSourceSelect versions={data.versions} references={references} value={sel} onChange={(next) => { userMove(); change(next); }} />
+    {item.kind === 'video' && <button className={`btn sm${sel.refSync !== false ? ' active' : ''}`} style={{ height: 24 }} aria-pressed={sel.refSync !== false}
+      onClick={() => { userMove(); change({ ...sel, refSync: sel.refSync === false }); }}
+      title="켜면 메인 영상의 재생·프레임 이동을 그대로 따라갑니다. 레퍼런스 반복 구간의 시작이 선택한 동작 구간의 첫 프레임에 맞춰집니다.">
+      <I.Loop size={12} />동기화</button>}
+    <button className="btn sm" style={{ height: 24 }} onClick={close} title={closeTitle}><I.X size={12} /></button>
+  </>;
   const liveCount = live.members.length;
   const liveButton = live.joined
     ? <div className="rel">
@@ -791,7 +818,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
         </div>}
       </div>
       : <StatusPill status={version.status} published={false} />)}
-    {references.length > 0 && <button className={`btn sm${dockOpen ? ' active' : ''}`} onClick={() => setDockOpen(!dockOpen)} title="레퍼런스 패널"><I.Image size={13} />레퍼런스 {visibleRefs.length}</button>}
+    {references.length > 0 && <button className={`btn sm${dockOpen ? ' active' : ''}`} onClick={() => setDockOpen(!dockOpen)} title={dockOpen ? "레퍼런스 패널 접기" : "레퍼런스 패널 펼치기"}><I.Image size={13} />레퍼런스 {dockRefs.length}</button>}
     {perms.member && version && <div className="rel">
       <button className="btn ghost icon sm" onClick={() => setMenu(menu === 'more' ? null : 'more')} aria-label="더보기">⋯</button>
       {menu === 'more' && <div className="menu" style={{ right: 0, top: 36 }}>
@@ -846,11 +873,11 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
       </div>}
       <div className="review-body" style={{ flex: 1, minHeight: 0 }}>
         <div className="stage-col">
-          <div className={`stage${compareView ? ' split' : ''}`} style={{ gridTemplateAreas: activeLayout.areas, gridTemplateColumns: activeLayout.cols, gridTemplateRows: activeLayout.rows }}>
+          <div className={`stage${split ? ' split' : ''}`} style={{ gridTemplateAreas: activeLayout.areas, gridTemplateColumns: activeLayout.cols, gridTemplateRows: activeLayout.rows }}>
             <Viewport style={{ gridArea: 'a' }} src={mediaUrl(view.id)} videoRef={main.ref} scrubRef={main.scrubRef} onLoaded={() => { main.player.seek(Math.max(0, Math.min(main.player.frame, frameCount - 1))); }}
               width={view.width} height={view.height} outOfRange={outOfRange}
               label={hud ? <><span className="tag">V{version.number}</span>{version.views.length > 1 && <span className="tag">{view.name}</span>}{selectedSegment && <span className="tag">{selectedSegment.name}</span>}</> : null}
-              readout={hud && compareView ? `${frame}f` : null} date={hud ? <WorkDate version={version} canEdit={perms.canUpload} onSave={saveWorkDate} /> : null}
+              readout={hud && split ? `${frame}f` : null} date={hud ? <WorkDate version={version} canEdit={perms.canUpload} onSave={saveWorkDate} /> : null}
               drawing={drawing} shownStrokes={shownStrokes} shownImages={shownImages} pending={pending} color={color} brush={brush} opacity={opacity} tool={tool}
               onStroke={(stroke) => { setPending((list) => [...list, stroke]); setRedo([]); }} paintOverlay={paintMain} onPick={pathEdit ? pickPoint : undefined}
               onDraft={(stroke) => { draft.current = stroke; if (stroke) shareInk(); }}>
@@ -865,7 +892,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
                 {liveInk.length > 0 && !playing && <span className="muted">· {liveInk.map(([, item]) => item.name).filter(Boolean).join(', ')} 그리는 중</span>}
               </div>}
               {drawing && <div className="stage-hint"><I.Pen size={12} />{frame}f에 스케치 중 · 코멘트와 함께 등록하세요 <span className="kbd">Esc</span></div>}
-              {!compareView && version.views.length > 1 && <div className="view-strip">
+              {!split && version.views.length > 1 && <div className="view-strip">
                 {version.views.map((item, index) => <button key={item.id} className={`view-thumb${item.id === view.id ? ' active' : ''}`} onClick={() => { userMove(); main.player.frame = frame; setViewId(item.id); }} title={`${item.name} (${index + 1})`}>
                   {item.hasThumb ? <img src={thumbUrl(item.id)} alt="" /> : <div className="ph" />}<span>{item.name}{item.offset ? ` · +${item.offset}f` : ''}</span>
                 </button>)}
@@ -878,7 +905,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
             {compareView && compareVersion && <Viewport style={{ gridArea: 'b' }} src={mediaUrl(compareView.id)} videoRef={side.ref} scrubRef={side.scrubRef} onLoaded={() => side.player.seek(mapToCompare(main.player.frame))}
               width={compareView.width} height={compareView.height} outOfRange={compareOut} readout={hud ? `${side.player.frame}f` : null} date={hud ? <WorkDate version={compareVersion} canEdit={perms.canUpload} onSave={saveWorkDate} /> : null} paintOverlay={paintSide}
               label={<>
-                <PaneVersionSelect versions={data.versions} value={compareVersion.id} onChange={(id) => { userMove(); setCompare({ versionId: id, viewId: null }); }} />
+                <PaneSourceSelect versions={data.versions} references={references} value={compare!} onChange={(sel) => { userMove(); setCompare(sel); }} />
                 {compareVersion.views.length > 1
                   ? <select className="select sm" style={{ width: 'auto', height: 24 }} value={compareView.id} onChange={(event) => { userMove(); setCompare({ versionId: compareVersion.id, viewId: event.target.value }); }}>
                     {compareVersion.views.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
@@ -891,7 +918,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
               width={pane.view.width} height={pane.view.height} readout={hud ? `${pane.handle.player.frame}f` : null} date={hud ? <WorkDate version={pane.version} canEdit={perms.canUpload} onSave={saveWorkDate} /> : null}
               outOfRange={!pane.handle.player.covers(pane.handle.player.frame) ? `${pane.view.name} 시점은 ${pane.handle.player.first}–${pane.handle.player.last}f 범위만 있습니다` : null}
               label={<>
-                <PaneVersionSelect versions={data.versions} value={pane.version.id} onChange={(id) => { userMove(); setExtra((list) => list.map((sel, i) => i === pane.index ? { versionId: id, viewId: null } : sel)); }} />
+                <PaneSourceSelect versions={data.versions} references={references} value={pane.sel!} onChange={(next) => { userMove(); setExtra((list) => list.map((sel, i) => i === pane.index ? next : sel)); }} />
                 {pane.version.views.length > 1
                   ? <select className="select sm" style={{ width: 'auto', height: 24 }} value={pane.view.id} onChange={(event) => { userMove(); setExtra((list) => list.map((sel, i) => i === pane.index ? { versionId: pane.version.id, viewId: event.target.value } : sel)); }}>
                     {pane.version.views.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>
@@ -899,6 +926,11 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
                 {pane.segment ? <span className="tag">{pane.segment.name}</span> : selectedSegment && <span className="tag" style={{ color: 'var(--warn)' }}>대응 구간 없음</span>}
                 <button className="btn sm" style={{ height: 24 }} onClick={() => closeExtraPane(pane.index)} title="이 화면 닫기"><I.X size={12} /></button>
               </>} />)}
+            {compareRef && <RefPane style={{ gridArea: 'b' }} item={compareRef} token={shareToken} sync={compareRef.kind === 'video' && comparePane.refSync ? refSync : null}
+              label={refPaneLabel(compare!, compareRef, (sel) => setCompare(sel), () => { userMove(); setCompare(null); }, '비교 닫기')} />}
+            {extraRefPanes.map((pane) => <RefPane key={`ref-${pane.index}`} style={{ gridArea: pane.index === 0 ? 'c' : 'd' }} item={pane.ref} token={shareToken}
+              sync={pane.ref.kind === 'video' && pane.refSync ? refSync : null}
+              label={refPaneLabel(pane.sel!, pane.ref, (next) => setExtra((list) => list.map((sel, i) => i === pane.index ? next : sel)), () => closeExtraPane(pane.index), '이 화면 닫기')} />)}
           </div>
           <Timeline frameCount={frameCount} frame={frame} onSeek={seek} segments={segments} selectedMotion={selectedMotion} onSelectMotion={selectMotion}
             editing={!!editSegments} onSegmentsChange={setEditSegments} markers={markers} onMarker={setActiveId}
@@ -929,11 +961,18 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
             {perms.canComment && <button className={`btn sm${drawing ? ' active' : ''}`} onClick={() => { if (drawing) setDrawing(false); else chooseTool(tool); }} title="스케치 (D)"><I.Pen size={13} />스케치</button>}
           </div>
         </div>
-        {dockOpen && visibleRefs.length > 0 ? <div className="ref-dock">
-          {visibleRefs.map((item) => <RefCard key={item.id} item={item} token={shareToken} onClose={() => toggleRef(item.id)}
-            dragHandle={perms.member && visibleRefs.length > 1 ? dockDrag.handle(item.id) : undefined} dropTarget={perms.member ? dockDrag.target(item.id) : undefined}
+        {dockRefs.length === 0 ? <div /> : dockOpen ? <div className="ref-dock">
+          <div className="ref-dock-head">
+            <I.Image size={13} /><span>레퍼런스 {dockRefs.length}</span>
+            <span className="spacer" />
+            <button className="btn ghost icon sm" onClick={() => setDockOpen(false)} title="레퍼런스 패널 접기" aria-label="레퍼런스 패널 접기"><I.ChevronRight size={14} /></button>
+          </div>
+          {dockRefs.map((item) => <RefCard key={item.id} item={item} token={shareToken} onClose={() => toggleRef(item.id)}
+            dragHandle={perms.member && dockRefs.length > 1 ? dockDrag.handle(item.id) : undefined} dropTarget={perms.member ? dockDrag.target(item.id) : undefined}
             scopeLabel={`${item.versionId ? `V${data.versions.find((v) => v.id === item.versionId)?.number ?? '?'}` : '공통'} · ` + (item.motionId ? `구간 · ${segments.find((s) => s.motionId === item.motionId || s.mergedFrom.includes(item.motionId!))?.name ?? '이전 구간'}` : '작업 전체')} />)}
-        </div> : <div />}
+        </div> : <button className="ref-dock-rail" onClick={() => setDockOpen(true)} title="레퍼런스 패널 펼치기" aria-label="레퍼런스 패널 펼치기">
+          <I.ChevronLeft size={14} /><I.Image size={14} /><span>레퍼런스 {dockRefs.length}</span>
+        </button>}
         <aside className="side">
           <div className="side-tabs" role="tablist">
             <button className="side-tab" role="tab" aria-selected={tab === 'feedback'} onClick={() => setTab('feedback')}><I.Chat size={14} />피드백{openCount > 0 && <span className="n">{openCount}</span>}</button>
@@ -1002,9 +1041,18 @@ function WorkDate({ version, canEdit, onSave }: { version: Version; canEdit: boo
     onClick={() => setEditing(true)}>{shown.replace(/-/g, '.')}</button>;
 }
 
-function PaneVersionSelect({ versions, value, onChange }: { versions: Version[]; value: string; onChange: (id: string) => void }) {
-  return <select className="select sm pane-version" style={{ width: 'auto', height: 24 }} value={value} onChange={(event) => onChange(event.target.value)} title="이 화면에 보일 버전">
-    {versions.map((v) => <option key={v.id} value={v.id}>V{v.number}</option>)}
+const REF_KIND: Record<Reference['kind'], string> = { video: '영상', youtube: '유튜브', image: '이미지', link: '링크' };
+
+/** What a split pane shows: a version, or one of the work's references. */
+function PaneSourceSelect({ versions, references, value, onChange }: { versions: Version[]; references: Reference[]; value: PaneSel; onChange: (sel: PaneSel) => void }) {
+  const scope = (item: Reference) => item.versionId ? `V${versions.find((v) => v.id === item.versionId)?.number ?? '?'}` : '공통';
+  return <select className={`select sm pane-version${value.refId ? ' ref' : ''}`} style={{ width: 'auto', maxWidth: 200, height: 24 }} value={value.refId ? `r:${value.refId}` : `v:${value.versionId}`}
+    onChange={(event) => {
+      const [kind, id] = [event.target.value.slice(0, 1), event.target.value.slice(2)];
+      onChange(kind === 'r' ? { versionId: '', viewId: null, refId: id, refSync: true } : { versionId: id, viewId: null });
+    }} title="이 화면에 보일 버전 또는 레퍼런스">
+    <optgroup label="버전">{versions.map((v) => <option key={v.id} value={`v:${v.id}`}>V{v.number}</option>)}</optgroup>
+    {references.length > 0 && <optgroup label="레퍼런스">{references.map((item) => <option key={item.id} value={`r:${item.id}`}>{item.title} · {REF_KIND[item.kind]} · {scope(item)}</option>)}</optgroup>}
   </select>;
 }
 
