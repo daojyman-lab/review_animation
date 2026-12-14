@@ -22,7 +22,7 @@ import { addSegmentAt, carriedTodos, motionKeys, segmentAt, segmentForMotion, sp
 
 const viewUploadFailed = (names: string[]) => `초안은 만들었지만 ${names.join(', ')} 시점을 올리지 못했습니다. ⋯ 메뉴에서 다시 추가해 주세요.`;
 const HUD_KEY = 'fr_hud';
-const workDate = (ms: number) => { const d = new Date(ms); return `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')}`; };
+const isoDate = (ms: number) => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const SPEEDS = [0.1, 0.25, 0.5, 1, 1.5, 2];
 const GUEST_KEY = 'fr_guest_name';
 
@@ -500,6 +500,11 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
     await load(); live.notifyChanged();
   }
 
+  async function saveWorkDate(versionId: string, value: string | null) {
+    try { await api(`/api/versions/${versionId}`, { method: 'PATCH', json: { workDate: value } }); await load(); live.notifyChanged(); toast(value ? '작업 날짜를 바꿨습니다.' : '작업 날짜를 올린 날짜로 되돌렸습니다.'); }
+    catch (cause) { toast((cause as Error).message, true); }
+  }
+
   async function deleteVersion() {
     if (!version) return;
     setMenu(null);
@@ -810,7 +815,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
             <Viewport style={{ gridArea: 'a' }} src={mediaUrl(view.id)} videoRef={main.ref} scrubRef={main.scrubRef} onLoaded={() => { main.player.seek(Math.max(0, Math.min(main.player.frame, frameCount - 1))); }}
               width={view.width} height={view.height} outOfRange={outOfRange}
               label={hud ? <><span className="tag">V{version.number}</span>{version.views.length > 1 && <span className="tag">{view.name}</span>}{selectedSegment && <span className="tag">{selectedSegment.name}</span>}</> : null}
-              readout={hud && compareView ? `${frame}f` : null} date={hud ? workDate(version.createdAt) : null}
+              readout={hud && compareView ? `${frame}f` : null} date={hud ? <WorkDate version={version} canEdit={perms.canUpload} onSave={saveWorkDate} /> : null}
               drawing={drawing} shownStrokes={shownStrokes} shownImages={shownImages} pending={pending} color={color} brush={brush} opacity={opacity} tool={tool}
               onStroke={(stroke) => { setPending((list) => [...list, stroke]); setRedo([]); }} paintOverlay={paintMain} onPick={pathEdit ? pickPoint : undefined}
               onDraft={(stroke) => { draft.current = stroke; if (stroke) shareInk(); }}>
@@ -836,7 +841,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
               </div>}
             </Viewport>
             {compareView && compareVersion && <Viewport style={{ gridArea: 'b' }} src={mediaUrl(compareView.id)} videoRef={side.ref} scrubRef={side.scrubRef} onLoaded={() => side.player.seek(mapToCompare(main.player.frame))}
-              width={compareView.width} height={compareView.height} outOfRange={compareOut} readout={hud ? `${side.player.frame}f` : null} date={hud ? workDate(compareVersion.createdAt) : null} paintOverlay={paintSide}
+              width={compareView.width} height={compareView.height} outOfRange={compareOut} readout={hud ? `${side.player.frame}f` : null} date={hud ? <WorkDate version={compareVersion} canEdit={perms.canUpload} onSave={saveWorkDate} /> : null} paintOverlay={paintSide}
               label={<>
                 <PaneVersionSelect versions={data.versions} value={compareVersion.id} onChange={(id) => { userMove(); setCompare({ versionId: id, viewId: null }); }} />
                 {compareVersion.views.length > 1
@@ -848,7 +853,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
               </>} />}
             {extraPanes.map((pane) => <Viewport key={pane.index} style={{ gridArea: pane.index === 0 ? 'c' : 'd' }} src={mediaUrl(pane.view.id)} videoRef={pane.handle.ref} scrubRef={pane.handle.scrubRef}
               onLoaded={() => pane.handle.player.seek(mapFor(pane.segment)(main.player.frame))}
-              width={pane.view.width} height={pane.view.height} readout={hud ? `${pane.handle.player.frame}f` : null} date={hud ? workDate(pane.version.createdAt) : null}
+              width={pane.view.width} height={pane.view.height} readout={hud ? `${pane.handle.player.frame}f` : null} date={hud ? <WorkDate version={pane.version} canEdit={perms.canUpload} onSave={saveWorkDate} /> : null}
               outOfRange={!pane.handle.player.covers(pane.handle.player.frame) ? `${pane.view.name} 시점은 ${pane.handle.player.first}–${pane.handle.player.last}f 범위만 있습니다` : null}
               label={<>
                 <PaneVersionSelect versions={data.versions} value={pane.version.id} onChange={(id) => { userMove(); setExtra((list) => list.map((sel, i) => i === pane.index ? { versionId: id, viewId: null } : sel)); }} />
@@ -938,6 +943,26 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
       guestRetry.current = null;
     }} />}
   </div>;
+}
+
+/** The version's work date in the viewport corner. Uploaders click it to change it; it starts as the upload date. */
+function WorkDate({ version, canEdit, onSave }: { version: Version; canEdit: boolean; onSave: (versionId: string, value: string | null) => Promise<void> }) {
+  const [editing, setEditing] = useState(false);
+  const uploaded = isoDate(version.createdAt);
+  const shown = version.workDate ?? uploaded;
+  if (editing) {
+    const finish = (value: string) => {
+      setEditing(false);
+      const next = !value || value === uploaded ? null : value;
+      if (next !== version.workDate) void onSave(version.id, next);
+    };
+    return <input className="input work-date-input mono" type="date" autoFocus defaultValue={shown} max="9999-12-31"
+      onBlur={(event) => finish(event.target.value)}
+      onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur(); if (event.key === 'Escape') setEditing(false); }} />;
+  }
+  return <button type="button" className={`frame-readout work-date${canEdit ? ' editable' : ''}`} disabled={!canEdit}
+    title={canEdit ? `작업 날짜 (눌러서 바꾸기) · 올린 날짜 ${uploaded.replace(/-/g, '.')}` : '작업 날짜'}
+    onClick={() => setEditing(true)}>{shown.replace(/-/g, '.')}</button>;
 }
 
 function PaneVersionSelect({ versions, value, onChange }: { versions: Version[]; value: string; onChange: (id: string) => void }) {

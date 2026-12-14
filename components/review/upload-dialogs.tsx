@@ -117,6 +117,8 @@ export function guessViewName(file: File, taken: string[], suggestions: string[]
   return (trimmed || base).slice(0, 40);
 }
 
+const localDate = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
 type ExtraView = { key: number; file: File; info: VideoInfo | null; error: string; name: string; offset: string };
 
 export function NewVersionDialog({ workId, nextNumber, previousViews = [], onClose, onDone }: {
@@ -125,6 +127,8 @@ export function NewVersionDialog({ workId, nextNumber, previousViews = [], onClo
 }) {
   const video = useVideoFile();
   const [mainName, setMainName] = useState('기본 시점');
+  const today = localDate(new Date());
+  const [workDate, setWorkDate] = useState(today);
   const [extras, setExtras] = useState<ExtraView[]>([]);
   const [progress, setProgress] = useState<number | null>(null);
   const [step, setStep] = useState('');
@@ -188,6 +192,7 @@ export function NewVersionDialog({ workId, nextNumber, previousViews = [], onClo
       setStep(extras.length ? `${mainName.trim() || '기본 시점'} 올리는 중` : '');
       const data = video.form();
       data.set('viewName', mainName.trim() || '기본 시점');
+      if (workDate && workDate !== today) data.set('workDate', workDate);
       versionId = (await upload<{ id: string }>(`/api/works/${workId}/versions`, data, track(files[0]))).id;
       done += files[0];
     } catch (cause) { video.setError((cause as Error).message); setProgress(null); setStep(''); return; }
@@ -209,6 +214,8 @@ export function NewVersionDialog({ workId, nextNumber, previousViews = [], onClo
     footer={<><button className="btn" onClick={onClose} disabled={busy}>취소</button><button className="btn primary" disabled={!video.info || !extrasReady || !!duplicate || busy} onClick={() => void submit()}>{busy ? `올리는 중 ${Math.round((progress ?? 0) * 100)}%` : extras.length ? `${extras.length + 1}개 시점 올리기` : '올리기'}</button></>}>
     <VideoPicker file={video.file} info={video.info} error={video.error} onPick={pickMain} multiple />
     {video.file && <>
+      <label className="field" style={{ width: 180 }}><span>작업 날짜</span>
+        <input className="input mono" type="date" value={workDate} max="9999-12-31" disabled={busy} onChange={(event) => setWorkDate(event.target.value)} /></label>
       <input ref={addInput} type="file" accept="video/mp4,.mp4" hidden multiple onChange={(event) => { const chosen = [...(event.target.files ?? [])]; event.target.value = ''; if (chosen.length) addExtras(chosen, [video.file!, ...chosen]); }} />
       <div className="view-rows">
         <div className="view-row-head"><span>시점 이름</span><span>시작 프레임</span><span>파일</span><span /></div>
