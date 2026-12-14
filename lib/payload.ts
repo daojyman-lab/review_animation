@@ -7,7 +7,7 @@ type VersionRow = { id: string; number: number; status: string; published: numbe
 type ViewRow = { id: string; version_id: string; name: string; frame_count: number; width: number; height: number; frame_offset: number; is_primary: number; has_thumb: number };
 type SegmentRow = { id: string; version_id: string; motion_id: string; merged_from: string; name: string; start_frame: number; end_frame: number; memo: string; color: number };
 type FeedbackRow = { id: string; version_id: string; view_id: string | null; frame: number | null; end_frame: number | null; motion_id: string | null; parent_id: string | null; text: string; strokes: string;
-  author_id: string | null; guest_name: string | null; source: string | null; image: string | null; done: number; done_version_id: string | null; created_at: number };
+  author_id: string | null; guest_name: string | null; source: string | null; image: string | null; done: number; done_version_id: string | null; created_at: number; edited_at: number | null };
 type RefRow = { id: string; motion_id: string | null; version_id: string | null; kind: Reference['kind']; title: string; url: string; start_sec: number | null; end_sec: number | null; embeddable: number };
 
 const placeholders = (n: number) => Array.from({ length: n }, () => '?').join(',');
@@ -88,7 +88,7 @@ export function workPayload(workId: string, access: Access, sketchOwner: string,
     external: row.author_id === null && !row.source, source: row.source === 'syncsketch' || row.source === 'discord' ? row.source : null,
     image: imageOf(row.id, row.image),
     mine: viewerId !== null ? row.author_id === viewerId : (row.author_id === null && !row.source && !!guestName && row.guest_name === guestName),
-    done: !!row.done, doneVersionId: row.done_version_id, createdAt: row.created_at,
+    done: !!row.done, doneVersionId: row.done_version_id, createdAt: row.created_at, editedAt: row.edited_at,
   }));
 
   const sketches = versionIds.length ? all<{ id: string; view_id: string; frame: number; owner: string; stroke: string }>(

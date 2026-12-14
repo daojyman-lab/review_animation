@@ -103,6 +103,7 @@ CREATE TABLE IF NOT EXISTS feedback (
   view_id TEXT,
   frame INTEGER,
   end_frame INTEGER,
+  edited_at INTEGER,
   motion_id TEXT,
   parent_id TEXT REFERENCES feedback(id) ON DELETE CASCADE,
   text TEXT NOT NULL,
@@ -203,6 +204,7 @@ export function db(): DatabaseSync {
 function migrate(database: DatabaseSync) {
   const columns = (table: string) => new Set((database.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((row) => row.name));
   const feedback = columns('feedback');
+  if (!feedback.has('edited_at')) database.exec('ALTER TABLE feedback ADD COLUMN edited_at INTEGER');
   if (!feedback.has('end_frame')) database.exec('ALTER TABLE feedback ADD COLUMN end_frame INTEGER');
   if (!feedback.has('source')) database.exec('ALTER TABLE feedback ADD COLUMN source TEXT');
   // Imported sketch picture: JSON { file, x, y, w, h } with position/size normalized to the frame.

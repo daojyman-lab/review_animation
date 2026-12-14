@@ -253,16 +253,52 @@ export function moveId(order: string[], dragged: string, target: string, after: 
   return rest;
 }
 
+const REFERENCE_DRAG = 'application/x-frame-review-reference';
+
+/** This grid floats above the videos and iframes only while an in-app reference is being dragged. */
+export function ReferenceDropTargets({ panes, item, onPlace }: {
+  panes: number; item: Reference; onPlace: (slot: number, id: string) => void;
+}) {
+  const [over, setOver] = useState<number | null>(null);
+  const areas = panes === 1 ? ['a'] : ['b', 'c', 'd'].slice(0, panes - 1);
+  return <div className="ref-drop-grid">
+    {areas.map((area, index) => <div key={area} style={{ gridArea: area }}
+      className={`ref-drop-zone${over === index ? ' over' : ''}`}
+      onDragOver={(event) => {
+        if (!event.dataTransfer.types.includes(REFERENCE_DRAG)) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'copy';
+        if (over !== index) setOver(index);
+      }}
+      onDragLeave={() => setOver(null)}
+      onDrop={(event) => {
+        event.preventDefault();
+        const id = event.dataTransfer.getData(REFERENCE_DRAG);
+        if (id === item.id) onPlace(index, id);
+      }}>
+      <div>
+        <strong>{panes === 1 ? '오른쪽에 비교 화면 열기' : area.toUpperCase() + ' 화면에 놓기'}</strong>
+        <span>{item.title}</span>
+      </div>
+    </div>)}
+  </div>;
+}
+
 /** Drag-to-reorder like a playlist: `handle` starts the drag, `target` is where it can be dropped. */
-export function useDragReorder(onMove: (dragged: string, target: string, after: boolean) => void) {
+export function useDragReorder(onMove: (dragged: string, target: string, after: boolean) => void, onDrag?: (id: string | null) => void) {
   const [dragging, setDragging] = useState<string | null>(null);
   const [over, setOver] = useState<{ id: string; after: boolean } | null>(null);
-  const end = () => { setDragging(null); setOver(null); };
+  const end = () => { setDragging(null); setOver(null); onDrag?.(null); };
   return {
     dragging,
     handle: (id: string) => ({
       draggable: true,
-      onDragStart: (event: DragEvent) => { setDragging(id); event.dataTransfer.effectAllowed = 'move'; event.dataTransfer.setData('text/plain', id); },
+      onDragStart: (event: DragEvent) => {
+        event.dataTransfer.effectAllowed = onDrag ? 'copyMove' : 'move';
+        event.dataTransfer.setData(REFERENCE_DRAG, id);
+        setDragging(id);
+        onDrag?.(id);
+      },
       onDragEnd: end,
     }),
     target: (id: string) => ({
@@ -271,6 +307,7 @@ export function useDragReorder(onMove: (dragged: string, target: string, after: 
       onDragOver: (event: DragEvent) => {
         if (!dragging) return;
         event.preventDefault();
+        event.dataTransfer.dropEffect = 'move';
         if (dragging === id) { if (over) setOver(null); return; }
         const box = event.currentTarget.getBoundingClientRect();
         const after = event.clientY > box.top + box.height / 2;
@@ -289,7 +326,7 @@ export function RefCard({ item, onClose, token, scopeLabel, dragHandle, dropTarg
   const icon = item.kind === 'youtube' ? <Youtube size={14} /> : item.kind === 'image' ? <ImageIcon size={14} /> : item.kind === 'video' ? <Film size={14} /> : <Globe size={14} />;
   const href = item.kind === 'youtube' ? `https://www.youtube.com/watch?v=${item.url}&t=${Math.floor(item.start ?? 0)}` : item.kind === 'image' || item.kind === 'video' ? withShare(item.url, token) : item.url;
   return <div className="ref-card" {...dropTarget}>
-    <div className="ref-card-head" {...dragHandle} title={dragHandle ? '끌어서 순서 바꾸기' : undefined}>{dragHandle && <span className="drag-grip" aria-hidden>⠿</span>}{icon}<span title={item.title}>{item.title}</span>
+    <div className="ref-card-head" {...dragHandle} title={dragHandle ? '영상 위로 끌어 비교하기' : undefined}>{dragHandle && <span className="drag-grip" aria-hidden>⠿</span>}{icon}<span title={item.title}>{item.title}</span>
       <a className="btn ghost icon sm" href={href} target="_blank" rel="noreferrer" title="새 탭에서 열기"><External size={13} /></a>
       {onClose && <button className="btn ghost icon sm" onClick={onClose} title="패널 닫기"><X size={13} /></button>}
     </div>
@@ -333,13 +370,14 @@ type PanelProps = {
   onEdit: (item: Reference, patch: RefPatch) => Promise<boolean>;
   onDuplicate: (item: Reference, patch: RefPatch) => Promise<boolean>;
   onReorder: (dragged: string, target: string, after: boolean) => void;
+  onReferenceDrag: (id: string | null) => void;
 };
 
 export type RefPatch = { title?: string; url?: string; start?: number | null; end?: number | null; versionId?: string | null; motionId?: string | null };
 
 type RefFilter = 'current' | 'common' | 'byVersion';
 
-export function ReferencesPanel({ references, segments, versions, currentVersionId, selectedMotion, canEdit, token, hidden, onToggleHidden, onAdd, onDelete, onEdit, onDuplicate, onReorder }: PanelProps) {
+export function ReferencesPanel({ references, segments, versions, currentVersionId, selectedMotion, canEdit, token, hidden, onToggleHidden, onAdd, onDelete, onEdit, onDuplicate, onReorder, onReferenceDrag }: PanelProps) {
   const [mode, setMode] = useState<'url' | 'image' | 'video'>('url');
   const [url, setUrl] = useState('');
   const [title, setTitle] = useState('');
@@ -350,7 +388,7 @@ export function ReferencesPanel({ references, segments, versions, currentVersion
   const [versionScope, setVersionScope] = useState<string>(currentVersionId ?? '');
   const [filter, setFilter] = useState<RefFilter>('current');
   const [editing, setEditing] = useState<string | null>(null);
-  const drag = useDragReorder(onReorder);
+  const drag = useDragReorder(onReorder, onReferenceDrag);
   const [busy, setBusy] = useState(false);
   const file = useRef<HTMLInputElement>(null);
   const segmentName = (motionId: string | null) => motionId ? segments.find((segment) => segment.motionId === motionId || segment.mergedFrom.includes(motionId))?.name ?? '이전 구간' : '작업 전체';
@@ -432,6 +470,7 @@ export function ReferencesPanel({ references, segments, versions, currentVersion
       </div>
     </div>}
     {references.length > 0 && <div className="side-section" style={{ paddingBottom: 0 }}>
+      <p className="hint ref-drag-help">레퍼런스를 영상 위로 끌어 놓으면 나란히 볼 수 있어요.</p>
       <div className="tabs" role="tablist" aria-label="레퍼런스 보기">
         <button aria-selected={filter === 'current'} onClick={() => setFilter('current')} title="지금 보는 버전 레퍼런스 + 공통 레퍼런스">{current ? `V${current.number}` : '현재 버전'} <span className="muted">{currentCount}</span></button>
         <button aria-selected={filter === 'common'} onClick={() => setFilter('common')} title="모든 버전에 쓰는 공통 레퍼런스만">공통 <span className="muted">{commonCount}</span></button>
@@ -442,8 +481,8 @@ export function ReferencesPanel({ references, segments, versions, currentVersion
     {groups.map((group) => group.items.length > 0 && <div className="side-section" key={group.key}>
       <h4>{group.label}</h4>
       {group.items.map((item) => <div key={item.id} className="ref-list-entry" {...(canEdit ? drag.target(item.id) : {})}>
-        <div className="ref-list-item" {...(canEdit && editing !== item.id ? drag.handle(item.id) : {})}>
-          {canEdit && <span className="drag-grip" title="끌어서 순서 바꾸기" aria-hidden>⠿</span>}
+        <div className="ref-list-item" {...(editing !== item.id ? drag.handle(item.id) : {})}>
+          <span className="drag-grip" title={canEdit ? '영상 위로 끌어 비교하거나 목록 안에서 순서 바꾸기' : '영상 위로 끌어 비교하기'} aria-hidden>⠿</span>
           <span className="ref-icon">{item.kind === 'image' ? <img src={withShare(item.url, token)} alt="" draggable={false} /> : item.kind === 'youtube' ? <Youtube size={16} /> : item.kind === 'video' ? <Film size={16} /> : <Globe size={16} />}</span>
           <div style={{ minWidth: 0, flex: 1 }}>
             <div style={{ fontSize: 13, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={item.title}>{item.title}</div>

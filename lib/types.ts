@@ -90,6 +90,7 @@ export type Feedback = {
   done: boolean;
   doneVersionId: string | null;
   createdAt: number;
+  editedAt: number | null;
 };
 
 export type Reference = {

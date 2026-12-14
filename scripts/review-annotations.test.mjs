@@ -84,6 +84,47 @@ test('range feedback and independent sketch ownership, retries and visibility', 
   assert.deepEqual(saved.feedback, data.feedback);
   await reader(endpoint, { viewId: side.id, frame: 184, remove: [id] }, 200, 'PUT');
   assert.equal((await reader('works/' + workId)).sketches[0].mine, false);
+  await t.test('authors can edit a range comment and a reply, and delete only the intended reply', async () => {
+    const root = 'feedback/' + feedback.id;
+    const initial = data.feedback[0];
+    assert.equal(initial.editedAt, null);
+    const find = async (id) => (await read()).feedback.find((item) => item.id === id);
+    await reader(root, { text: 'Other' }, 403, 'PATCH');
+    await api(root, { text: '  ' }, 400, 'PATCH');
+    await api(root, { text: 'x'.repeat(4001) }, 400, 'PATCH');
+    await api(root, { text: ' Timing ' }, 200, 'PATCH');
+    assert.deepEqual(await find(feedback.id), initial);
+
+    const first = await reader(path + '/feedback', { parentId: feedback.id, text: 'First' });
+    const second = await api(path + '/feedback', { parentId: feedback.id, text: 'Second' });
+    await api(root, { text: 'New timing', originalText: initial.text }, 200, 'PATCH');
+    const edited = await find(feedback.id);
+    assert.ok(edited.editedAt >= initial.createdAt);
+    assert.deepEqual(edited, { ...initial, text: 'New timing', editedAt: edited.editedAt });
+    await api(root, { text: 'Stale edit', originalText: initial.text }, 409, 'PATCH');
+    await api(root, { text: 'Invalid move', motionId: 'missing' }, 400, 'PATCH');
+    assert.deepEqual(await find(feedback.id), edited);
+    await api(root, { text: 'New timing', done: true }, 200, 'PATCH');
+    assert.equal((await find(feedback.id)).done, true);
+    await api(root, { done: false }, 200, 'PATCH');
+
+    const reply = 'feedback/' + first.id;
+    await api(reply, { text: 'Not the author' }, 403, 'PATCH');
+    await reader(reply, { text: 'Edited reply' }, 200, 'PATCH');
+    const updated = await find(first.id);
+    assert.equal(updated.text, 'Edited reply');
+    assert.equal(updated.parentId, feedback.id);
+    assert.ok(updated.editedAt >= updated.createdAt);
+    await reader('feedback/' + second.id + '?parentId=' + feedback.id, undefined, 403, 'DELETE');
+    await api(root + '?parentId=' + feedback.id, undefined, 404, 'DELETE');
+    await reader(reply + '?parentId=' + second.id, undefined, 404, 'DELETE');
+    assert.equal((await read()).feedback.length, 3);
+    await reader(reply + '?parentId=' + feedback.id, undefined, 200, 'DELETE');
+    assert.equal(await find(first.id), undefined);
+    assert.equal((await find(second.id)).text, 'Second');
+    assert.deepEqual(await find(feedback.id), edited);
+    assert.deepEqual((await read()).sketches, saved.sketches);
+  });
   await api('feedback/' + feedback.id, undefined, 200, 'DELETE');
   assert.equal((await read()).sketches.length, 1);
 
