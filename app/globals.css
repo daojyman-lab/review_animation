@@ -392,7 +392,15 @@ input[type="checkbox"] { accent-color: var(--accent-2); width: 15px; height: 15p
 .ref-icon { width: 32px; height: 32px; border-radius: 7px; background: var(--panel-3); display: grid; place-items: center; color: var(--text-2); flex: none; overflow: hidden; }
 .ref-ver { display: inline-block; margin-right: 6px; padding: 0 5px; border-radius: 4px; font-size: 10.5px; font-weight: 650; line-height: 16px; background: var(--accent-soft); color: var(--accent); }
 .ref-ver.common { background: var(--panel-3); color: var(--text-2); }
-.ref-ver-select { width: 64px; flex: none; padding: 0 4px; }
+.ref-list-entry { border-radius: 8px; }
+.ref-list-entry[data-dragging] { opacity: .4; }
+.ref-list-entry[data-drop="before"], .ref-card[data-drop="before"] { box-shadow: inset 0 2px 0 var(--accent); }
+.ref-list-entry[data-drop="after"], .ref-card[data-drop="after"] { box-shadow: inset 0 -2px 0 var(--accent); }
+.ref-card[data-dragging] { opacity: .4; }
+.ref-list-item[draggable="true"], .ref-card-head[draggable="true"] { cursor: grab; }
+.drag-grip { color: var(--muted); font-size: 13px; line-height: 1; flex: none !important; cursor: grab; user-select: none; }
+.ref-editor { display: grid; gap: 8px; margin: 2px 8px 10px 8px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+.ref-editor label { display: grid; gap: 4px; font-size: 11.5px; color: var(--muted); }
 .ref-icon img { width: 100%; height: 100%; object-fit: cover; }
 
 .shortcut-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 24px; font-size: 13px; }

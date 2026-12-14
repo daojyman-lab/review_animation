@@ -1,6 +1,6 @@
 import { requireMember } from '@/lib/access';
-import { get, id as newId, now, run } from '@/lib/db';
-import { fail, handler } from '@/lib/http';
+import { all, db, get, id as newId, now, run } from '@/lib/db';
+import { body, fail, handler } from '@/lib/http';
 import { saveBlob, saveUpload } from '@/lib/media';
 import { canEmbed, youtubeId } from '@/lib/youtube';
 
@@ -53,7 +53,27 @@ export const POST = handler<{ id: string }>(async (request, { id }) => {
     title ||= kind === 'youtube' ? '유튜브 레퍼런스' : new URL(url).hostname;
   }
   const embeddable = kind === 'link' ? await canEmbed(url) : true;
-  run('INSERT INTO refs (id, work_id, motion_id, version_id, kind, title, url, start_sec, end_sec, embeddable, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-    refId, id, motionId, versionId, kind, title, url, start, end, embeddable ? 1 : 0, now());
+  run('INSERT INTO refs (id, work_id, motion_id, version_id, kind, title, url, start_sec, end_sec, embeddable, sort, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sort), 0) + 1 FROM refs WHERE work_id = ?), ?)',
+    refId, id, motionId, versionId, kind, title, url, start, end, embeddable ? 1 : 0, id, now());
   return { id: refId };
+});
+
+/** Save a new order (drag to reorder). `ids` lists this work's references in display order. */
+export const PUT = handler<{ id: string }>(async (request, { id }) => {
+  const work = get<{ project_id: string }>('SELECT project_id FROM works WHERE id = ?', id) ?? fail(404, '작업을 찾을 수 없습니다.');
+  await requireMember(work.project_id);
+  const input = await body<{ ids?: unknown }>(request);
+  if (!Array.isArray(input.ids) || !input.ids.every((value) => typeof value === 'string')) fail(400, '순서를 확인해 주세요.');
+  const ids = input.ids as string[];
+  const existing = all<{ id: string }>('SELECT id FROM refs WHERE work_id = ? ORDER BY sort, created_at', id).map((row) => row.id);
+  // Keep any reference the client did not know about (added meanwhile) after the listed ones.
+  const order = [...ids.filter((refId) => existing.includes(refId)), ...existing.filter((refId) => !ids.includes(refId))];
+  db().exec('BEGIN');
+  try {
+    order.forEach((refId, index) => run('UPDATE refs SET sort = ? WHERE id = ?', index + 1, refId));
+    db().exec('COMMIT');
+  } catch (error) {
+    db().exec('ROLLBACK');
+    throw error;
+  }
 });

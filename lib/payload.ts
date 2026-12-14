@@ -91,7 +91,7 @@ export function workPayload(workId: string, access: Access, guestName: string | 
     done: !!row.done, doneVersionId: row.done_version_id, createdAt: row.created_at,
   }));
 
-  const references: Reference[] = all<RefRow>('SELECT * FROM refs WHERE work_id = ? ORDER BY created_at', workId)
+  const references: Reference[] = all<RefRow>('SELECT * FROM refs WHERE work_id = ? ORDER BY sort, created_at', workId)
     // Guests only see references for the versions they can see, plus shared ones.
     .filter((row) => !row.version_id || versionIds.includes(row.version_id)).map((row) => ({
     id: row.id, motionId: row.motion_id, versionId: row.version_id, kind: row.kind, title: row.title,

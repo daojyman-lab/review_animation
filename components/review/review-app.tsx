@@ -11,7 +11,7 @@ import { Timeline, type Marker } from './timeline';
 import { Viewport } from './viewport';
 import { FeedbackPanel } from './feedback-panel';
 import { SegmentsPanel } from './segments-panel';
-import { RefCard, ReferencesPanel } from './references';
+import { moveId, RefCard, ReferencesPanel, useDragReorder, type RefPatch } from './references';
 import { AddViewDialog, NewVersionDialog } from './upload-dialogs';
 
 import { TrajectoryPanel, MaxImportDialog, type TrajectoryEdit } from './trajectory-panel';
@@ -552,10 +552,19 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
     await load(); live.notifyChanged();
     return true;
   }
-  async function moveReferenceVersion(item: Reference, targetVersionId: string | null) {
-    const target = targetVersionId ? `V${data?.versions.find((v) => v.id === targetVersionId)?.number ?? '?'}` : '공통';
-    const ok = await act(() => api(`/api/refs/${item.id}`, { method: 'PATCH', json: { versionId: targetVersionId } }), `'${item.title}'을(를) ${target} 레퍼런스로 옮겼습니다.`);
-    if (ok === undefined) return;
+  const dockDrag = useDragReorder((dragged, target, after) => void reorderReferences(dragged, target, after));
+  async function editReference(item: Reference, patch: RefPatch) {
+    const ok = await act(() => api(`/api/refs/${item.id}`, { method: 'PATCH', json: patch }), '레퍼런스를 고쳤습니다.');
+    if (ok === undefined) return false;
+    await load(); live.notifyChanged();
+    return true;
+  }
+  async function reorderReferences(dragged: string, target: string, after: boolean) {
+    if (!data) return;
+    const order = moveId(data.references.map((item) => item.id), dragged, target, after);
+    // Show the new order right away; the server copy follows.
+    setData({ ...data, references: order.map((refId) => data.references.find((item) => item.id === refId)!) });
+    await act(() => api(`/api/works/${workId}/refs`, { method: 'PUT', json: { ids: order } }));
     await load(); live.notifyChanged();
   }
   async function deleteReference(item: Reference) {
@@ -897,6 +906,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
         </div>
         {dockOpen && visibleRefs.length > 0 ? <div className="ref-dock">
           {visibleRefs.map((item) => <RefCard key={item.id} item={item} token={shareToken} onClose={() => toggleRef(item.id)}
+            dragHandle={perms.member && visibleRefs.length > 1 ? dockDrag.handle(item.id) : undefined} dropTarget={perms.member ? dockDrag.target(item.id) : undefined}
             scopeLabel={`${item.versionId ? `V${data.versions.find((v) => v.id === item.versionId)?.number ?? '?'}` : '공통'} · ` + (item.motionId ? `구간 · ${segments.find((s) => s.motionId === item.motionId || s.mergedFrom.includes(item.motionId!))?.name ?? '이전 구간'}` : '작업 전체')} />)}
         </div> : <div />}
         <aside className="side">
@@ -920,7 +930,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
             onDeleteKey={deleteKeyHere} onCreate={(name) => void createLayer(name)} onImport={() => setDialog('maxImport')}
             onUpdate={(layer, patch) => void updateLayer(layer.id, patch)} onDelete={(layer) => void deleteLayer(layer.id)} saving={savingPath} />}
           {tab === 'refs' && <ReferencesPanel references={references} segments={segments} versions={data.versions} currentVersionId={version?.id ?? null} selectedMotion={selectedMotion} canEdit={perms.member} token={shareToken}
-            hidden={new Set(references.filter((item) => !visibleRefs.includes(item)).map((item) => item.id))} onToggleHidden={toggleRef} onAdd={addReference} onDelete={deleteReference} onMoveVersion={(item, target) => void moveReferenceVersion(item, target)} />}
+            hidden={new Set(references.filter((item) => !visibleRefs.includes(item)).map((item) => item.id))} onToggleHidden={toggleRef} onAdd={addReference} onDelete={deleteReference} onEdit={editReference} onReorder={(a, b, after) => void reorderReferences(a, b, after)} />}
         </aside>
       </div>
     </div>

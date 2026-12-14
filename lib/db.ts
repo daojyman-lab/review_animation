@@ -197,7 +197,10 @@ function migrate(database: DatabaseSync) {
   // Imported sketch picture: JSON { file, x, y, w, h } with position/size normalized to the frame.
   if (!feedback.has('image')) database.exec('ALTER TABLE feedback ADD COLUMN image TEXT');
   // Reference tied to one version; NULL = shared by every version (공통).
-  if (!columns('refs').has('version_id')) database.exec('ALTER TABLE refs ADD COLUMN version_id TEXT');
+  const refs = columns('refs');
+  if (!refs.has('version_id')) database.exec('ALTER TABLE refs ADD COLUMN version_id TEXT');
+  // Manual order (drag to reorder); ties fall back to created_at.
+  if (!refs.has('sort')) database.exec('ALTER TABLE refs ADD COLUMN sort INTEGER NOT NULL DEFAULT 0');
 }
 
 export function id(prefix = ''): string {
