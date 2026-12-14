@@ -39,13 +39,41 @@ export function newMotionId() {
   return 'm_' + btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
+/** Quick names animators commonly give to motion segments, grouped for the picker. */
+export const SEGMENT_NAME_PRESETS: { group: string; names: string[] }[] = [
+  { group: '기본 동작', names: ['준비', '예비동작', '액션', '접촉', '임팩트', '팔로스루', '오버슈트', '세틀', '홀드'] },
+  { group: '걷기 · 달리기', names: ['접지 (Contact)', '다운 (Down)', '패싱 (Passing)', '업 (Up)', '도약', '체공', '착지'] },
+  { group: '연기', names: ['시선', '반응', '대사', '턴', '정지'] },
+];
+
+const DEFAULT_BASE = '동작';
+
+/** Strip trailing " 2", " 3 4"… so repeated splits don't pile up numbers. */
+export function baseSegmentName(name: string) {
+  const base = name.replace(/(\s+\d+)+\s*$/, '').trim();
+  return !base || base === '전체 동작' ? DEFAULT_BASE : base;
+}
+
+/** `${base} N` with the smallest N (from `from`) not already used by another segment. */
+export function uniqueSegmentName(segments: Segment[], base: string, from = 2, ignore?: Segment) {
+  const taken = new Set(segments.filter((segment) => segment !== ignore).map((segment) => segment.name.trim()));
+  if (from <= 1 && !taken.has(base)) return base;
+  let n = Math.max(from, 2);
+  while (taken.has(`${base} ${n}`)) n += 1;
+  return `${base} ${n}`;
+}
+
 export function splitSegments(segments: Segment[], frame: number): Segment[] | null {
   const target = segmentAt(segments, frame);
   if (!target || frame <= target.start) return null;
   const used = new Set(segments.map((segment) => segment.color));
   const color = [0, 1, 2, 3, 4, 5, 6, 7].find((value) => !used.has(value)) ?? (target.color + 1) % 8;
-  const left = { ...target, end: frame - 1 };
-  const right: Segment = { id: `new-${Date.now()}`, motionId: newMotionId(), mergedFrom: [], name: `${target.name} 2`, start: frame, end: target.end, memo: '', color };
+  const base = baseSegmentName(target.name);
+  // The single default "전체 동작" becomes "동작 1" once it is split, so the pieces read 동작 1, 동작 2, …
+  const leftName = target.name.trim() === '전체 동작' ? uniqueSegmentName(segments, base, 1, target).replace(/^동작$/, '동작 1') : target.name;
+  const left = { ...target, end: frame - 1, name: leftName };
+  const others = segments.filter((segment) => segment !== target).concat(left);
+  const right: Segment = { id: `new-${Date.now()}`, motionId: newMotionId(), mergedFrom: [], name: uniqueSegmentName(others, base), start: frame, end: target.end, memo: '', color };
   return segments.flatMap((segment) => segment === target ? [left, right] : [segment]);
 }
 
@@ -65,7 +93,7 @@ export function addSegmentAt(segments: Segment[], frame: number, frameCount: num
   const after = segments.find((segment) => segment.start > frame);
   const used = new Set(segments.map((segment) => segment.color));
   const color = [0, 1, 2, 3, 4, 5, 6, 7].find((value) => !used.has(value)) ?? segments.length % 8;
-  const segment: Segment = { id: `new-${Date.now()}`, motionId: newMotionId(), mergedFrom: [], name: `동작 ${segments.length + 1}`,
+  const segment: Segment = { id: `new-${Date.now()}`, motionId: newMotionId(), mergedFrom: [], name: uniqueSegmentName(segments, DEFAULT_BASE, segments.length + 1),
     start: before ? before.end + 1 : 0, end: after ? after.start - 1 : frameCount - 1, memo: '', color };
   return [...segments, segment].sort((x, y) => x.start - y.start);
 }
