@@ -1,9 +1,10 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import type { Reference, Segment, WorkPayload } from '@/lib/types';
+import type { Segment, WorkPayload } from '@/lib/types';
 import { layoutOf, type LayoutId } from './draw-toolbar';
 import type { LivePane } from './live';
+import { readVisibility, updateVisibility, visibilityKey, visibleReferences, type Visibility } from './reference-visibility';
 
 // Storage may be blocked or full. Keep the controls usable in memory in either case.
 export function readLocal(key: string) {
@@ -22,39 +23,39 @@ function workKey(data: WorkPayload) {
   return `fr_refs_v1:${data.preferenceScope}:${data.work.id}`;
 }
 
-type Dock = { open: boolean; overrides: Record<string, boolean> };
-
-function readDock(key: string): Dock {
-  const saved = key ? readJSON(key) : null;
-  const open = typeof saved?.open === 'boolean' ? saved.open : !key || readLocal('fr_ref_dock') !== '0';
-  const overrides = Object.fromEntries(Object.entries(saved?.overrides ?? {}).filter((pair): pair is [string, boolean] => typeof pair[1] === 'boolean'));
-  return { open, overrides };
-}
-
 export function useReferenceDock(data: WorkPayload | null, versionId: string | null, selected: Segment | null) {
-  const key = data && versionId ? `${workKey(data)}:dock:${versionId}` : '';
-  const stored = useMemo(() => readDock(key), [key]);
-  const [changes, setChanges] = useState<Record<string, Dock>>({});
-  const dock = changes[key] ?? stored;
-  const eligible = (item: Reference) => !item.versionId || item.versionId === versionId;
-  // Only explicit choices override automatic visibility for the current motion.
-  const visibleRefs = (data?.references ?? []).filter((item) => eligible(item) && (dock.overrides[item.id] ??
-    (!item.motionId || item.motionId === selected?.motionId || selected?.mergedFrom.includes(item.motionId))));
+  // Folding belongs to a version. A manual show/hide choice belongs to the reference itself.
+  const key = data ? workKey(data) : '';
+  const dockKey = key && versionId ? `${key}:dock:${versionId}` : '';
+  const storedOpen = useMemo(() => {
+    const open = dockKey && readJSON(dockKey)?.open;
+    return typeof open === 'boolean' ? open : !dockKey || readLocal('fr_ref_dock') !== '0';
+  }, [dockKey]);
+  const [openByDock, setOpenByDock] = useState<Record<string, boolean>>({});
+  const dockOpen = openByDock[dockKey] ?? storedOpen;
 
-  function save(open: boolean, overrides = dock.overrides) {
-    if (!key || !data) return;
-    const ids = new Set(data.references.filter(eligible).map((item) => item.id));
-    const next = { open, overrides: Object.fromEntries(Object.entries(overrides).filter(([id]) => ids.has(id))) };
-    setChanges((prev) => ({ ...prev, [key]: next }));
-    writeLocal(key, JSON.stringify(next));
+  const stored = useMemo(() => data?.references.length ? readVisibility(key, data.versions, readJSON) : {}, [key, data]);
+  const [choices, setChoices] = useState<Record<string, Visibility>>({});
+  const overrides = choices[key] ?? stored;
+  const visibleRefs = visibleReferences(data?.references ?? [], versionId, selected, overrides);
+
+  function setDockOpen(open: boolean) {
+    if (!dockKey) return;
+    setOpenByDock((prev) => ({ ...prev, [dockKey]: open }));
+    // Keep legacy overrides until the first visibility change saves them under the work.
+    writeLocal(dockKey, JSON.stringify({ ...readJSON(dockKey), open }));
   }
 
   function toggleRef(id: string) {
+    if (!key || !data || !versionId) return;
     const show = !visibleRefs.some((item) => item.id === id);
-    save(show || dock.open, { ...dock.overrides, [id]: show });
+    const next = updateVisibility(data.references, overrides, id, show);
+    setChoices((prev) => ({ ...prev, [key]: next }));
+    writeLocal(visibilityKey(key), JSON.stringify(next));
+    if (show && !dockOpen) setDockOpen(true);
   }
 
-  return { visibleRefs, dockOpen: dock.open, setDockOpen: (open: boolean) => save(open), toggleRef };
+  return { visibleRefs, dockOpen, setDockOpen, toggleRef };
 }
 
 type ReferenceScreen = {

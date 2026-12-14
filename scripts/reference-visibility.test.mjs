@@ -1,0 +1,46 @@
+// node --experimental-strip-types --test scripts/reference-visibility.test.mjs
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { readVisibility, updateVisibility, visibilityKey, visibleReferences } from '../components/review/reference-visibility.ts';
+
+const versions = [{ id: 'v1' }, { id: 'v2' }];
+const refs = [
+  { id: 'common' }, { id: 'other' }, { id: 'motion', motionId: 'run' },
+  { id: 'first', versionId: 'v1' }, { id: 'second', versionId: 'v2' },
+];
+const visible = (version, choices, segment = null) =>
+  visibleReferences(refs, version, segment, choices).map((item) => item.id);
+
+test('common choices follow the reference, including after editing another version and reloading', () => {
+  let choices = updateVisibility(refs, {}, 'common', false);
+  choices = updateVisibility(refs, choices, 'second', false);
+  assert.deepEqual(visible('v2', choices), ['other']);
+  assert.deepEqual(visible('v1', choices), ['other', 'first']);
+  choices = updateVisibility(refs, choices, 'first', false);
+  choices = updateVisibility(refs, choices, 'other', false);
+  const stored = { [visibilityKey('work')]: JSON.stringify(choices) };
+  const restored = readVisibility('work', versions, (key) => JSON.parse(stored[key] ?? 'null'));
+  assert.deepEqual(visible('v2', restored), []);
+  assert.deepEqual(visible('v1', restored), []);
+  assert.deepEqual(visible('v2', updateVisibility(refs, restored, 'other', true)), ['other']);
+});
+
+test('manual choices override motion defaults without bypassing version scope', () => {
+  const merged = { motionId: 'jump', mergedFrom: ['run'] };
+  assert.deepEqual(visible('v1', {}, merged), ['common', 'other', 'motion', 'first']);
+  assert.deepEqual(visible('v1', { motion: false, second: true }, merged), ['common', 'other', 'first']);
+  assert.deepEqual(visible('v2', { motion: true }), ['common', 'other', 'motion', 'second']);
+});
+
+test('legacy settings preserve hides on conflict until the next explicit choice', () => {
+  const stored = {
+    'work:dock:v1': { open: false, overrides: { common: false, first: false } },
+    'work:dock:v2': { overrides: { common: true, motion: true, other: 'false' } },
+  };
+  const read = (key) => stored[key];
+  const choices = readVisibility('work', versions, read);
+  assert.deepEqual(choices, { common: false, first: false, motion: true });
+  stored[visibilityKey('work')] = updateVisibility(refs, choices, 'common', true);
+  assert.equal(readVisibility('work', versions, read).common, true);
+  assert.deepEqual(readVisibility('another-work', versions, read), {});
+});
