@@ -7,6 +7,7 @@ import { api, formatDuration, timeAgo } from '../api';
 import { Avatar, Modal, StatusPill, Toggle, useAction, useToast } from '../ui';
 import * as I from '../icons';
 import { TopBar } from './top-bar';
+import { DeleteProjectDialog, ProjectNameForm } from './project-actions';
 import { IntegrationsDialog } from './integrations-dialog';
 
 type Dialog = null | 'folder' | 'work' | 'members' | 'share' | 'settings' | 'integrations' | { rename: WorkCard } | { move: WorkCard } | { renameFolder: FolderNode };
@@ -166,7 +167,8 @@ export function ProjectBrowser({ user, initial }: { user: { name: string; email:
     {dialog === 'members' && <MembersDialog data={data} onClose={() => setDialog(null)} reload={reload} />}
     {dialog === 'share' && <ShareDialog data={data} pathOf={pathOf} onClose={() => setDialog(null)} reload={reload} />}
     {dialog === 'integrations' && <IntegrationsDialog data={data} onClose={() => setDialog(null)} reload={reload} />}
-    {dialog === 'settings' && <SettingsDialog data={data} onClose={() => setDialog(null)} reload={reload} />}
+    {dialog === 'settings' && <SettingsDialog data={data} onClose={() => setDialog(null)} reload={reload}
+      onRenamed={(name) => setData((prev) => ({ ...prev, project: { ...prev.project, name } }))} />}
   </div>;
 }
 
@@ -279,8 +281,10 @@ function ShareDialog({ data, pathOf, onClose, reload }: { data: ProjectOverview;
   </Modal>;
 }
 
-function SettingsDialog({ data, onClose, reload }: { data: ProjectOverview; onClose: () => void; reload: () => Promise<void> }) {
-  const [name, setName] = useState(data.project.name);
+function SettingsDialog({ data, onClose, reload, onRenamed }: {
+  data: ProjectOverview; onClose: () => void; reload: () => Promise<void>; onRenamed: (name: string) => void;
+}) {
+  const [deleting, setDeleting] = useState(false);
   const act = useAction();
   const projectId = data.project.id;
   const s = data.project.settings;
@@ -290,10 +294,12 @@ function SettingsDialog({ data, onClose, reload }: { data: ProjectOverview; onCl
     ['allowOldVersions', '이전 버전 열람', '공유된 작업의 이전 공개 버전을 고를 수 있습니다.'],
     ['showTeamFeedback', '팀 피드백 표시', '공개된 버전의 팀 코멘트와 스케치를 외부 리뷰어도 봅니다.'],
   ];
-  return <Modal title="프로젝트 설정" onClose={onClose}>
-    <label className="field"><span>프로젝트 이름</span>
-      <div className="row"><input className="input" value={name} onChange={(event) => setName(event.target.value)} /><button className="btn" disabled={!name.trim() || name === data.project.name} onClick={() => void set({ name })}>저장</button></div>
-    </label>
+  if (deleting && data.me.owner) return <DeleteProjectDialog project={data.project} workCount={data.works.length}
+    onClose={() => setDeleting(false)} onDeleted={() => window.location.replace('/projects')} />;
+
+  return <Modal title="프로젝트 설정" onClose={onClose} footer={data.me.owner &&
+    <button className="btn danger" onClick={() => setDeleting(true)}><I.Trash size={14} />프로젝트 삭제</button>}>
+    <ProjectNameForm project={data.project} onSaved={onRenamed} />
     <div>
       <b style={{ fontSize: 13 }}>외부 공개 범위</b>
       <p className="hint" style={{ margin: '4px 0 4px' }}>어느 공유 링크로 열든 이 설정이 적용됩니다.</p>

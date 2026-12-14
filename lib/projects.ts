@@ -3,20 +3,21 @@ import { projectRow, settingsOf, type MemberAccess } from './access';
 import type { User } from './auth';
 import type { ReviewStatus } from './types';
 
-export type ProjectCard = { id: string; name: string; owned: boolean; workCount: number; updatedAt: number; thumbs: string[] };
+export type ProjectCard = { id: string; name: string; owned: boolean; admin: boolean; workCount: number; updatedAt: number; thumbs: string[] };
 
 export function listProjects(user: User): { owned: ProjectCard[]; invited: ProjectCard[] } {
-  const rows = all<{ id: string; name: string; owner_id: string; created_at: number }>(
-    `SELECT DISTINCT p.id, p.name, p.owner_id, p.created_at FROM projects p
-     LEFT JOIN members m ON m.project_id = p.id
-     WHERE p.owner_id = ? OR m.email = ? ORDER BY p.created_at DESC`, user.id, user.email);
+  const rows = all<{ id: string; name: string; owner_id: string; role: string | null; created_at: number }>(
+    `SELECT p.id, p.name, p.owner_id, m.role, p.created_at FROM projects p
+     LEFT JOIN members m ON m.project_id = p.id AND m.email = ?
+     WHERE p.owner_id = ? OR m.email IS NOT NULL ORDER BY p.created_at DESC`, user.email, user.id);
   const cards = rows.map((row) => {
     const workCount = get<{ n: number }>('SELECT COUNT(*) AS n FROM works WHERE project_id = ?', row.id)!.n;
     const latest = get<{ t: number | null }>('SELECT MAX(v.created_at) AS t FROM versions v JOIN works w ON w.id = v.work_id WHERE w.project_id = ?', row.id)!.t;
     const thumbs = all<{ id: string }>(
       `SELECT vw.id FROM views vw JOIN versions v ON v.id = vw.version_id JOIN works w ON w.id = v.work_id
        WHERE w.project_id = ? AND vw.is_primary = 1 AND vw.has_thumb = 1 ORDER BY v.created_at DESC LIMIT 3`, row.id).map((thumb) => thumb.id);
-    return { id: row.id, name: row.name, owned: row.owner_id === user.id, workCount, updatedAt: latest ?? row.created_at, thumbs };
+    const owned = row.owner_id === user.id;
+    return { id: row.id, name: row.name, owned, admin: owned || row.role === 'admin', workCount, updatedAt: latest ?? row.created_at, thumbs };
   });
   return { owned: cards.filter((card) => card.owned), invited: cards.filter((card) => !card.owned) };
 }
@@ -53,7 +54,7 @@ export function projectOverview(access: MemberAccess) {
   })) : [];
   return {
     project: { id: project.id, name: project.name, settings: settingsOf(project) },
-    me: { name: access.user.name, email: access.user.email, admin: access.admin, canUpload: access.canUpload },
+    me: { name: access.user.name, email: access.user.email, owner: project.owner_id === access.user.id, admin: access.admin, canUpload: access.canUpload },
     folders, works, members, shares,
   };
 }
