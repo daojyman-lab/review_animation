@@ -5,7 +5,7 @@ import { SEGMENT_COLORS, type Segment } from '@/lib/types';
 import { frameLabel } from './feedback-range';
 import { dragSegment, rangeLabel } from './logic';
 
-export type Marker = { id: string; frame: number; endFrame?: number | null; done: boolean; sketch: boolean; standalone?: boolean };
+export type Marker = { id: string; frame: number; endFrame?: number | null; done: boolean; sketch: boolean; standalone?: boolean; pose?: boolean };
 
 type Props = {
   frameCount: number;
@@ -120,8 +120,8 @@ export function Timeline({ frameCount, frame, onSeek, segments, selectedMotion, 
           {markers.map((marker) => marker.endFrame != null && <span key={'range-' + marker.id} className={`feedback-band${marker.done ? ' done' : ''}`}
             style={{ left: pct(marker.frame), width: pct(marker.endFrame - marker.frame + 1) }} />)}
           {feedbackRange && <span className="feedback-band draft" style={{ left: pct(feedbackRange.start), width: pct(feedbackRange.end - feedbackRange.start + 1) }} />}
-          {markers.map((marker) => <span key={marker.id} title={frameLabel(marker) + (marker.standalone ? ' · 스케치' : '')}
-            className={`marker${marker.done ? ' done' : ''}${marker.sketch ? ' sketch' : ''}${marker.standalone ? ' standalone' : ''}`}
+          {markers.map((marker) => <span key={marker.id} title={frameLabel(marker) + (marker.pose ? ' · 포즈' : marker.standalone ? ' · 스케치' : '')}
+            className={`marker${marker.done ? ' done' : ''}${marker.sketch ? ' sketch' : ''}${marker.standalone ? ' standalone' : ''}${marker.pose ? ' pose' : ''}`}
             style={{ left: `calc(${pct(marker.frame)} + ${50 / count}%)` }}
             onPointerDown={(event) => {
               if (event.shiftKey || marker.standalone) return;

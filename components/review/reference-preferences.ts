@@ -23,7 +23,7 @@ function workKey(data: WorkPayload) {
   return `fr_refs_v1:${data.preferenceScope}:${data.work.id}`;
 }
 
-export function useReferenceDock(data: WorkPayload | null, versionId: string | null, selected: Segment | null) {
+export function useReferenceDock(data: WorkPayload | null, versionId: string | null, selected: Segment | null, frame: number) {
   // Folding belongs to a version. A manual show/hide choice belongs to the reference itself.
   const key = data ? workKey(data) : '';
   const dockKey = key && versionId ? `${key}:dock:${versionId}` : '';
@@ -37,7 +37,7 @@ export function useReferenceDock(data: WorkPayload | null, versionId: string | n
   const stored = useMemo(() => data?.references.length ? readVisibility(key, data.versions, readJSON) : {}, [key, data]);
   const [choices, setChoices] = useState<Record<string, Visibility>>({});
   const overrides = choices[key] ?? stored;
-  const visibleRefs = visibleReferences(data?.references ?? [], versionId, selected, overrides);
+  const visibleRefs = visibleReferences(data?.references ?? [], versionId, selected, overrides, frame);
 
   function setDockOpen(open: boolean) {
     if (!dockKey) return;

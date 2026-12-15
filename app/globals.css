@@ -352,6 +352,11 @@ input[type="checkbox"] { accent-color: var(--accent-2); width: 15px; height: 15p
 .tl-frames .marker.done { background: var(--ok); opacity: .7; }
 .tl-frames .marker.sketch { box-shadow: 0 0 0 1px #ffb8b8; }
 .tl-frames .marker.standalone { top: auto; bottom: 0; height: 5px; width: 6px; margin-left: -3px; background: #ef94ff; box-shadow: none; }
+.tl-frames .marker.pose { top: 0; bottom: auto; height: 6px; width: 8px; margin-left: -4px; background: #5ed2e8; cursor: pointer; }
+.pose-navigation { flex: none; justify-content: space-between; color: #8ddcf0; font: 12px var(--mono); }
+.pose-hint kbd { color: var(--text); white-space: nowrap; }
+.frame-tag.pose-jump { color: #8ddcf0; font-size: 12px; }
+.ref-card img:focus, .ref-icon img:focus { outline: 2px solid var(--accent); outline-offset: -2px; }
 .tl-frames .feedback-band { position: absolute; inset-block: 3px; border-radius: 2px; background: #f3a93b55; border-right: 2px solid var(--warn); pointer-events: none; }
 .tl-frames .feedback-band.done { background: #3ccf8e44; border-color: var(--ok); }
 .tl-frames .feedback-band.draft { inset-block: 0; background: #7c93ff66; border: 1px solid var(--accent); }
@@ -465,7 +470,7 @@ input[type="checkbox"] { accent-color: var(--accent-2); width: 15px; height: 15p
 .ref-dock-rail { width: 30px; border: 0; border-left: 1px solid var(--line); background: var(--bg-2); color: var(--text-2); cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 10px 0; font: 600 12px var(--font); }
 .ref-dock-rail span { writing-mode: vertical-rl; letter-spacing: 1px; }
 .ref-dock-rail:hover { background: var(--panel); color: var(--text); }
-.ref-card { border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; background: var(--panel); }
+.ref-card { flex: none; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; background: var(--panel); }
 .ref-card-head { display: flex; align-items: center; gap: 6px; padding: 6px 8px 6px 10px; font-size: 12px; font-weight: 600; border-bottom: 1px solid var(--line); }
 .ref-card-head span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
 .ref-card-body { position: relative; background: #000; }

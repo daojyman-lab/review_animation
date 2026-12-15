@@ -1,7 +1,7 @@
 import { requireMember } from '@/lib/access';
 import { all, db, get, id as newId, now, run } from '@/lib/db';
 import { body, fail, handler } from '@/lib/http';
-import { saveBlob, saveUpload } from '@/lib/media';
+import { saveBlob, saveUpload, validatePoseFrame } from '@/lib/media';
 import { canEmbed, youtubeId } from '@/lib/youtube';
 
 export const POST = handler<{ id: string }>(async (request, { id }) => {
@@ -14,6 +14,10 @@ export const POST = handler<{ id: string }>(async (request, { id }) => {
   if (versionId && !get('SELECT 1 FROM versions WHERE id = ? AND work_id = ?', versionId, id)) fail(400, '버전을 찾을 수 없습니다.');
   const refId = newId('r_');
   const file = form.get('file');
+  const rawFrame = form.get('frame');
+  const frame = rawFrame === null ? null : typeof rawFrame === 'string' && /^\d+$/.test(rawFrame) ? Number(rawFrame) : NaN;
+  const video = file instanceof File && (/^video\//.test(file.type) || /\.(mp4|m4v|mov|webm)$/i.test(file.name));
+  validatePoseFrame(frame, versionId, motionId, file instanceof File && file.size > 0 && !video);
   let kind: 'youtube' | 'image' | 'video' | 'link';
   let url = '';
   let title = String(form.get('title') ?? '').trim().slice(0, 80);
@@ -25,7 +29,7 @@ export const POST = handler<{ id: string }>(async (request, { id }) => {
     start = Number.isFinite(s) && s >= 0 ? s : 0;
     end = Number.isFinite(e) && e > start ? e : null;
   };
-  if (file instanceof File && file.size > 0 && (/^video\//.test(file.type) || /\.(mp4|m4v|mov|webm)$/i.test(file.name))) {
+  if (video && file.size > 0) {
     if (file.size > 1_000_000_000) fail(400, '영상은 1GB 이하로 올려 주세요.');
     const type = /^video\/(mp4|webm|quicktime|x-m4v)$/.test(file.type) ? file.type
       : /\.webm$/i.test(file.name) ? 'video/webm' : /\.mov$/i.test(file.name) ? 'video/quicktime' : 'video/mp4';
@@ -53,8 +57,8 @@ export const POST = handler<{ id: string }>(async (request, { id }) => {
     title ||= kind === 'youtube' ? '유튜브 레퍼런스' : new URL(url).hostname;
   }
   const embeddable = kind === 'link' ? await canEmbed(url) : true;
-  run('INSERT INTO refs (id, work_id, motion_id, version_id, kind, title, url, start_sec, end_sec, embeddable, sort, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sort), 0) + 1 FROM refs WHERE work_id = ?), ?)',
-    refId, id, motionId, versionId, kind, title, url, start, end, embeddable ? 1 : 0, id, now());
+  run('INSERT INTO refs (id, work_id, motion_id, version_id, frame, kind, title, url, start_sec, end_sec, embeddable, sort, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, (SELECT COALESCE(MAX(sort), 0) + 1 FROM refs WHERE work_id = ?), ?)',
+    refId, id, motionId, versionId, frame, kind, title, url, start, end, embeddable ? 1 : 0, id, now());
   return { id: refId };
 });
 

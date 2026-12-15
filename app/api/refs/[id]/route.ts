@@ -2,13 +2,13 @@ import { requireMember } from '@/lib/access';
 import { all, db, get, id as newId, now, run } from '@/lib/db';
 import { body, fail, handler } from '@/lib/http';
 import { canEmbed, youtubeId } from '@/lib/youtube';
-import { removeMedia } from '@/lib/media';
+import { removeMedia, validatePoseFrame } from '@/lib/media';
 
-type RefPatch = { versionId?: string | null; motionId?: string | null; title?: string; url?: string; start?: number | null; end?: number | null };
-type RefRow = { project_id: string; work_id: string; kind: string };
+type RefPatch = { versionId?: string | null; motionId?: string | null; frame?: number | null; title?: string; url?: string; start?: number | null; end?: number | null };
+type RefRow = { project_id: string; work_id: string; kind: string; version_id: string | null; motion_id: string | null; frame: number | null };
 
 function load(id: string) {
-  return get<RefRow>('SELECT w.project_id, r.work_id, r.kind FROM refs r JOIN works w ON w.id = r.work_id WHERE r.id = ?', id) ?? fail(404, '레퍼런스를 찾을 수 없습니다.');
+  return get<RefRow>('SELECT w.project_id, r.work_id, r.kind, r.version_id, r.motion_id, r.frame FROM refs r JOIN works w ON w.id = r.work_id WHERE r.id = ?', id) ?? fail(404, '레퍼런스를 찾을 수 없습니다.');
 }
 
 /** Edit a reference: title, link, loop range (YouTube/video), version (null = 공통) or motion segment (null = 작업 전체). */
@@ -31,8 +31,8 @@ export const POST = handler<{ id: string }>(async (request, { id }) => {
   order.splice(order.indexOf(id) + 1, 0, copyId);
   db().exec('BEGIN');
   try {
-    run(`INSERT INTO refs (id, work_id, motion_id, version_id, kind, title, url, start_sec, end_sec, embeddable, sort, file_id, created_at)
-      SELECT ?, work_id, motion_id, version_id, kind, substr(title || ' (복사)', 1, 80), url, start_sec, end_sec, embeddable, 0, COALESCE(file_id, id), ? FROM refs WHERE id = ?`, copyId, now(), id);
+    run(`INSERT INTO refs (id, work_id, motion_id, version_id, frame, kind, title, url, start_sec, end_sec, embeddable, sort, file_id, created_at)
+      SELECT ?, work_id, motion_id, version_id, frame, kind, substr(title || ' (복사)', 1, 80), url, start_sec, end_sec, embeddable, 0, COALESCE(file_id, id), ? FROM refs WHERE id = ?`, copyId, now(), id);
     order.forEach((refId, index) => run('UPDATE refs SET sort = ? WHERE id = ?', index + 1, refId));
     db().exec('COMMIT');
   } catch (error) {
@@ -49,6 +49,12 @@ export const POST = handler<{ id: string }>(async (request, { id }) => {
 });
 
 async function applyPatch(id: string, ref: RefRow, input: RefPatch) {
+  const versionId = input.versionId === undefined ? ref.version_id : input.versionId || null;
+  const motionId = input.motionId === undefined ? ref.motion_id : input.motionId || null;
+  const frame = input.frame === undefined ? ref.frame : input.frame;
+  if (input.versionId !== undefined && versionId && !get('SELECT 1 FROM versions WHERE id = ? AND work_id = ?', versionId, ref.work_id)) fail(400, '버전을 찾을 수 없습니다.');
+  if (input.motionId !== undefined && motionId && !get('SELECT 1 FROM segments s JOIN versions v ON v.id = s.version_id WHERE v.work_id = ? AND s.motion_id = ?', ref.work_id, motionId)) fail(400, '구간을 찾을 수 없습니다.');
+  validatePoseFrame(frame, versionId, motionId, ref.kind === 'image');
   if (input.title !== undefined) {
     const title = String(input.title).trim().slice(0, 80);
     if (!title) fail(400, '제목을 입력해 주세요.');
@@ -69,15 +75,8 @@ async function applyPatch(id: string, ref: RefRow, input: RefPatch) {
     const end = input.end !== null && input.end !== undefined && Number.isFinite(e) && e > start ? e : null;
     run('UPDATE refs SET start_sec = ?, end_sec = ? WHERE id = ?', start, end, id);
   }
-  if (input.versionId !== undefined) {
-    const versionId = input.versionId || null;
-    if (versionId && !get('SELECT 1 FROM versions WHERE id = ? AND work_id = ?', versionId, ref.work_id)) fail(400, '버전을 찾을 수 없습니다.');
-    run('UPDATE refs SET version_id = ? WHERE id = ?', versionId, id);
-  }
-  if (input.motionId !== undefined) {
-    const motionId = input.motionId || null;
-    if (motionId && !get('SELECT 1 FROM segments s JOIN versions v ON v.id = s.version_id WHERE v.work_id = ? AND s.motion_id = ?', ref.work_id, motionId)) fail(400, '구간을 찾을 수 없습니다.');
-    run('UPDATE refs SET motion_id = ? WHERE id = ?', motionId, id);
+  if (input.versionId !== undefined || input.motionId !== undefined || input.frame !== undefined) {
+    run('UPDATE refs SET version_id = ?, motion_id = ?, frame = ? WHERE id = ?', versionId, motionId, frame, id);
   }
 }
 

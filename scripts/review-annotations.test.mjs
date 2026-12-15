@@ -36,8 +36,9 @@ test('range feedback and independent sketch ownership, retries and visibility', 
   function client() {
     let cookie = '';
     return async (path, json, expected = 200, method = json ? 'POST' : 'GET') => {
+      const form = json instanceof FormData;
       const r = await fetch(origin + '/api/' + path, { method,
-        headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify(json) });
+        headers: form ? { cookie } : { cookie, 'content-type': 'application/json' }, body: form ? json : JSON.stringify(json) });
       if (r.headers.has('set-cookie')) cookie = r.headers.get('set-cookie').split(';')[0];
       const data = await r.json();
       assert.equal(r.status, expected, path + ' ' + (data.error ?? ''));
@@ -128,10 +129,36 @@ test('range feedback and independent sketch ownership, retries and visibility', 
   await api('feedback/' + feedback.id, undefined, 200, 'DELETE');
   assert.equal((await read()).sketches.length, 1);
 
-  await api(path, { publish: true }, 200, 'PATCH');
   const share = (await api('projects/' + projectId + '/shares', { workIds: [workId] })).token;
   const guest = client(), other = client();
   const guestWork = 'works/' + workId + '?share=' + share;
+  await t.test('frame poses persist, validate the timeline, and stay private before publication', async () => {
+    const refs = 'works/' + workId + '/refs';
+    const pose = (frame) => {
+      const form = new FormData();
+      form.set('file', new Blob([thumb], { type: 'image/jpeg' }), 'pose.jpg');
+      form.set('versionId', versionId);
+      form.set('frame', frame);
+      return form;
+    };
+    for (const invalid of ['-1', '0.1', 'invalid', '110', '221']) await api(refs, pose(invalid), 400);
+    const shared = pose('0');
+    shared.delete('versionId');
+    await api(refs, shared, 400);
+    await guest(refs + '?share=' + share, pose('0'), 401);
+    const original = (await api(refs, pose('0'))).id;
+    const copy = (await api('refs/' + original, { frame: 183 })).id;
+    const file = origin + '/api/refs/' + copy + '/file?share=' + share;
+    assert.equal((await fetch(file)).status, 403);
+    await api('refs/' + original, { frame: 221 }, 400, 'PATCH');
+    assert.deepEqual((await read()).references.map(r => [r.versionId, r.frame]), [[versionId, 0], [versionId, 183]]);
+    await api('refs/' + original, undefined, 200, 'DELETE');
+    await api(path, { publish: true }, 200, 'PATCH');
+    assert.deepEqual((await guest(guestWork)).references.map(r => r.frame), [183]);
+    assert.deepEqual(Buffer.from(await (await fetch(file)).arrayBuffer()), thumb);
+    await api('refs/' + copy, { frame: null, versionId: null }, 200, 'PATCH');
+    assert.equal((await read()).references[0].frame, null);
+  });
   const guestPath = endpoint + '?share=' + share;
   const mark = { viewId: side.id, frame: 184, add: { id: 'sk_' + randomUUID().replaceAll('-', ''), stroke: { ...stroke, opacity: 0.4 } } };
   await api('projects/' + projectId, { allowExternalFeedback: false, showTeamFeedback: false }, 200, 'PATCH');

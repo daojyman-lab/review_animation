@@ -4,11 +4,19 @@ import { spawn } from 'node:child_process';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import path from 'node:path';
-import { MEDIA_DIR } from './db';
+import { get, MEDIA_DIR } from './db';
 import { fail } from './http';
 import { FPS, MAX_FRAMES } from './types';
 
 export const mediaPath = (name: string) => path.join(MEDIA_DIR, name);
+
+export function validatePoseFrame(frame: number | null, versionId: string | null, motionId: string | null, image: boolean) {
+  if (frame === null) return;
+  if (!image || !versionId || motionId) fail(400, '포즈 프레임은 한 버전의 이미지에만 지정할 수 있습니다.');
+  if (!Number.isSafeInteger(frame) || frame < 0 || !get(
+    'SELECT 1 FROM views WHERE version_id = ? AND frame_offset <= ? AND frame_offset + frame_count > ?', versionId, frame, frame
+  )) fail(400, '영상 범위 안의 프레임을 지정해 주세요.');
+}
 
 export async function saveUpload(file: File, name: string) {
   await pipeline(Readable.fromWeb(file.stream() as never), createWriteStream(mediaPath(name)));

@@ -11,6 +11,20 @@ const refs = [
 const visible = (version, choices, segment = null) =>
   visibleReferences(refs, version, segment, choices).map((item) => item.id);
 
+test('pose visibility respects frame zero, the source version and individual hide choices', () => {
+  const poses = [
+    { id: 'global', frame: null },
+    { id: 'a', versionId: 'v1', frame: 0 }, { id: 'b', versionId: 'v1', frame: 0 },
+    { id: 'c', versionId: 'v1', frame: 183 }, { id: 'd', versionId: 'v2', frame: 183 },
+  ];
+  const at = (frame, version = 'v1') => visibleReferences(poses, version, null, { b: false, c: true }, frame).map(r => r.id);
+  assert.deepEqual(at(0), ['global', 'a']);
+  assert.deepEqual(at(1), ['global']);
+  assert.deepEqual(at(183), ['global', 'c']);
+  assert.deepEqual(at(183, 'v2'), ['global', 'd']);
+  assert.deepEqual(at(0), ['global', 'a']);
+});
+
 test('common choices follow the reference, including after editing another version and reloading', () => {
   let choices = updateVisibility(refs, {}, 'common', false);
   choices = updateVisibility(refs, choices, 'second', false);

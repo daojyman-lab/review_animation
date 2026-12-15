@@ -33,9 +33,10 @@ export function updateVisibility(items: Reference[], overrides: Visibility, id: 
   return next;
 }
 
-export function visibleReferences(items: Reference[], versionId: string | null, selected: Segment | null, overrides: Visibility) {
+export function visibleReferences(items: Reference[], versionId: string | null, selected: Segment | null, overrides: Visibility, frame?: number) {
   return items.filter((item) => {
     if (item.versionId && item.versionId !== versionId) return false;
+    if (item.frame != null && item.frame !== frame) return false;
     return overrides[item.id] ?? (!item.motionId || item.motionId === selected?.motionId || selected?.mergedFrom.includes(item.motionId));
   });
 }

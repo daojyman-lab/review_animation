@@ -8,7 +8,7 @@ type ViewRow = { id: string; version_id: string; name: string; frame_count: numb
 type SegmentRow = { id: string; version_id: string; motion_id: string; merged_from: string; name: string; start_frame: number; end_frame: number; memo: string; color: number };
 type FeedbackRow = { id: string; version_id: string; view_id: string | null; frame: number | null; end_frame: number | null; motion_id: string | null; parent_id: string | null; text: string; strokes: string;
   author_id: string | null; guest_name: string | null; source: string | null; image: string | null; done: number; done_version_id: string | null; created_at: number; edited_at: number | null };
-type RefRow = { id: string; motion_id: string | null; version_id: string | null; kind: Reference['kind']; title: string; url: string; start_sec: number | null; end_sec: number | null; embeddable: number };
+type RefRow = { id: string; motion_id: string | null; version_id: string | null; frame: number | null; kind: Reference['kind']; title: string; url: string; start_sec: number | null; end_sec: number | null; embeddable: number };
 
 const placeholders = (n: number) => Array.from({ length: n }, () => '?').join(',');
 
@@ -100,7 +100,7 @@ export function workPayload(workId: string, access: Access, sketchOwner: string,
   const references: Reference[] = all<RefRow>('SELECT * FROM refs WHERE work_id = ? ORDER BY sort, created_at', workId)
     // Guests only see references for the versions they can see, plus shared ones.
     .filter((row) => !row.version_id || versionIds.includes(row.version_id)).map((row) => ({
-    id: row.id, motionId: row.motion_id, versionId: row.version_id, kind: row.kind, title: row.title,
+    id: row.id, motionId: row.motion_id, versionId: row.version_id, frame: row.frame, kind: row.kind, title: row.title,
     url: row.kind === 'image' || row.kind === 'video' ? `/api/refs/${row.id}/file` : row.url, start: row.start_sec, end: row.end_sec, embeddable: !!row.embeddable,
   }));
 

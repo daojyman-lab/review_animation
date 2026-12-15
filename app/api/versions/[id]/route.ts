@@ -35,7 +35,7 @@ export const DELETE = handler<{ id: string }>(async (_request, { id }) => {
   if (row.published && !access.admin) fail(403, '공개된 버전은 관리자만 삭제할 수 있습니다.');
   const views = all<{ id: string }>('SELECT id FROM views WHERE version_id = ?', id);
   // References tied to this version are kept as shared ones instead of disappearing.
-  run('UPDATE refs SET version_id = NULL WHERE version_id = ?', id);
+  run('UPDATE refs SET version_id = NULL, frame = NULL WHERE version_id = ?', id);
   run('DELETE FROM versions WHERE id = ?', id);
   await removeMedia(...views.flatMap((view) => [`${view.id}.mp4`, `${view.id}.jpg`]));
 });

@@ -98,6 +98,8 @@ export type Reference = {
   motionId: string | null;
   /** Version this reference belongs to; null = shared by all versions (공통). */
   versionId: string | null;
+  /** Pose images can be pinned to a single frame on this version's timeline. */
+  frame: number | null;
   kind: 'youtube' | 'image' | 'video' | 'link';
   title: string;
   url: string;
