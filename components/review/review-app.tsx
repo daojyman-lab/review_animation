@@ -787,14 +787,6 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
   // ----- references -----
   const references = data?.references ?? [];
   const draggedRef = dragRefId ? references.find((item) => item.id === dragRefId) : null;
-  // A drag source may disappear if the review updates during the drag.
-  useEffect(() => {
-    if (!dragRefId) return;
-    const clear = () => setDragRefId(null);
-    window.addEventListener('dragend', clear);
-    window.addEventListener('drop', clear);
-    return () => { window.removeEventListener('dragend', clear); window.removeEventListener('drop', clear); };
-  }, [dragRefId]);
   const { visibleRefs, dockOpen, setDockOpen, toggleRef } = useReferenceDock(data, version?.id ?? null, selectedSegment, frame);
   const dockRefs = visibleRefs.filter(item => !paneRefIds.has(item.id))
     .sort((a, b) => Number(b.frame != null) - Number(a.frame != null));

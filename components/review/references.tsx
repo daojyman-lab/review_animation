@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState, type CSSProperties, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type DragEvent, type HTMLAttributes, type KeyboardEvent, type ReactNode } from 'react';
 import { FPS as REF_FPS, type Reference, type Segment } from '@/lib/types';
 import { ZoomSurface } from './zoom-surface';
 import { alignedFrame, type FrameRange } from './compare-ranges';
@@ -13,6 +13,7 @@ import { ReferenceMonitor } from './reference-monitor';
 import { youtubeId } from '@/lib/youtube';
 
 type ClipOptions = { start: number | null; end: number | null; sync?: RefSync | null; onDuration?: (seconds: number) => void };
+type DragHandle = Pick<HTMLAttributes<HTMLElement>, 'draggable' | 'onDragStart' | 'onDragEnd'>;
 
 /** YouTube embed that repeats only the chosen start–end range. */
 export function YouTubeLoop({ videoId, start, end, sync, onDuration }: ClipOptions & { videoId: string }) {
@@ -101,7 +102,7 @@ export function syncedRefFrame(sync: Pick<RefSync, 'frame' | 'base'>, first: num
  * Uploaded reference clip: muted, loops the chosen range, slow-motion speeds and frame-by-frame stepping.
  * With `sync` it stops running on its own and follows the main playhead frame by frame instead.
  */
-export function VideoLoop({ src, start, end, sync = null, onDuration, background = false }: ClipOptions & { src: string; background?: boolean }) {
+export function VideoLoop({ src, start, end, sync = null, onDuration, background = false, dragHandle }: ClipOptions & { src: string; background?: boolean; dragHandle?: DragHandle }) {
   const video = useRef<HTMLVideoElement>(null);
   const [rate, setRate] = useState(1);
   const [paused, setPaused] = useState(false);
@@ -206,6 +207,7 @@ export function VideoLoop({ src, start, end, sync = null, onDuration, background
   };
 
   const clip = <video ref={video} src={src} muted autoPlay={!synced && !background} playsInline preload={background ? 'metadata' : 'auto'} onClick={toggle}
+    {...dragHandle} title={dragHandle ? '클릭해서 재생·정지, 뷰포트로 끌어서 비교' : undefined}
     onLoadedMetadata={(e) => {
       const el = e.currentTarget;
       if (el.videoHeight) setRatio(el.videoWidth / el.videoHeight);
@@ -294,12 +296,25 @@ export function ReferenceDropTargets({ panes, item, onPlace }: {
 export function useDragReorder(onMove: (dragged: string, target: string, after: boolean) => void, onDrag?: (id: string | null) => void) {
   const [dragging, setDragging] = useState<string | null>(null);
   const [over, setOver] = useState<{ id: string; after: boolean } | null>(null);
-  const end = () => { setDragging(null); setOver(null); onDrag?.(null); };
+  const end = useCallback(() => { setDragging(null); setOver(null); onDrag?.(null); }, [onDrag]);
+  // Dropping a card in a pane can unmount the source before its dragend event.
+  useEffect(() => {
+    if (!dragging) return;
+    window.addEventListener('drop', end);
+    window.addEventListener('dragend', end);
+    return () => {
+      window.removeEventListener('drop', end);
+      window.removeEventListener('dragend', end);
+      onDrag?.(null);
+    };
+  }, [dragging, end, onDrag]);
   return {
     dragging,
     handle: (id: string) => ({
       draggable: true,
       onDragStart: (event: DragEvent) => {
+        // Native image drags can include both a URL and a file. Only transfer the reference id.
+        event.dataTransfer.items.clear();
         event.dataTransfer.effectAllowed = onDrag ? 'copyMove' : 'move';
         event.dataTransfer.setData(REFERENCE_DRAG, id);
         setDragging(id);
@@ -328,18 +343,23 @@ export function useDragReorder(onMove: (dragged: string, target: string, after: 
   };
 }
 
-export function RefCard({ item, onClose, token, scopeLabel, dragHandle, dropTarget, background }: { background?: boolean; item: Reference; onClose?: () => void; token: string | null; scopeLabel: string; dragHandle?: object; dropTarget?: object }) {
+export function RefCard({ item, onClose, token, scopeLabel, dragHandle, dropTarget, background }: { background?: boolean; item: Reference; onClose?: () => void; token: string | null; scopeLabel: string; dragHandle?: DragHandle; dropTarget?: object }) {
   const icon = item.kind === 'youtube' ? <Youtube size={14} /> : item.kind === 'image' ? <ImageIcon size={14} /> : item.kind === 'video' ? <Film size={14} /> : <Globe size={14} />;
   const href = item.kind === 'youtube' ? `https://www.youtube.com/watch?v=${item.url}&t=${Math.floor(item.start ?? 0)}` : item.kind === 'image' || item.kind === 'video' ? withShare(item.url, token) : item.url;
   return <div className="ref-card" {...dropTarget}>
-    <div className="ref-card-head" {...dragHandle} title={dragHandle ? '영상 위로 끌어 비교하기' : undefined}>{dragHandle && <span className="drag-grip" aria-hidden>⠿</span>}{icon}<span title={item.title}>{item.title}</span>
+    <div className="ref-card-head">
+      <div className="ref-card-title" {...dragHandle} title={dragHandle ? '뷰포트로 끌어서 비교하거나 카드 순서 변경' : undefined}>
+        {icon}<span title={item.title}>{item.title}</span>
+        {dragHandle && <span className="drag-grip">⠿ 끌어서 비교</span>}
+      </div>
       <a className="btn ghost icon sm" href={href} target="_blank" rel="noreferrer" title="새 탭에서 열기"><External size={13} /></a>
       {onClose && <button className="btn ghost icon sm" onClick={onClose} title="패널 닫기"><X size={13} /></button>}
     </div>
     <div className="ref-card-body">
       {item.kind === 'youtube' && <YouTubeLoop videoId={item.url} start={item.start} end={item.end} />}
-      {item.kind === 'image' && <img src={withShare(item.url, token)} alt={item.title} tabIndex={0} title="Ctrl+C로 포즈 복사" />}
-      {item.kind === 'video' && <VideoLoop src={withShare(item.url, token)} start={item.start} end={item.end} background={background} />}
+      {item.kind === 'image' && <img {...dragHandle} src={withShare(item.url, token)} alt={item.title} tabIndex={0}
+        title={dragHandle ? '뷰포트로 끌어서 비교 · Ctrl+C로 포즈 복사' : 'Ctrl+C로 포즈 복사'} />}
+      {item.kind === 'video' && <VideoLoop src={withShare(item.url, token)} start={item.start} end={item.end} background={background} dragHandle={dragHandle} />}
       {item.kind === 'link' && (item.embeddable
         ? <div className="link-frame"><iframe src={item.url} title={item.title} sandbox="allow-scripts allow-same-origin allow-popups" /></div>
         : <div style={{ padding: 16, display: 'grid', gap: 8, background: 'var(--panel)' }}>
@@ -347,7 +367,7 @@ export function RefCard({ item, onClose, token, scopeLabel, dragHandle, dropTarg
           <a className="btn sm" href={item.url} target="_blank" rel="noreferrer"><External size={13} />새 탭에서 열기</a>
         </div>)}
     </div>
-    <div className="ref-card-foot">
+    <div className="ref-card-foot" {...dragHandle}>
       <span>{scopeLabel}</span>
       {(item.kind === 'youtube' || item.kind === 'video') && <><span className="spacer" /><span>반복 {fmt(item.start ?? 0)}–{fmt(item.end)}</span></>}
     </div>
