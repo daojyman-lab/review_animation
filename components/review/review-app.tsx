@@ -88,6 +88,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
   const [compare, setCompare] = useState<PaneSel | null>(null);
   const [monitor, setMonitor] = useState<{ item: Reference; slot: number } | null>(null);
   const [dragRefId, setDragRefId] = useState<string | null>(null);
+  const [viewerId, setViewerId] = useState<string | null>(null);
   const [cuts, setCuts] = useState<CompareCuts | null>(null);
   const [durations, setDurations] = useState<Record<string, number>>({});
   const reportDuration = useCallback((id: string, seconds: number) => {
@@ -139,7 +140,10 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
   liveRef.current = live;
   const autoJoin = useRef(false);
   /** Touching the controls during a watch-together session hands control to this person, so everyone follows them. */
-  const userMove = () => { if (liveRef.current.following) liveRef.current.take(); };
+  const userMove = () => {
+    setViewerId(null);
+    if (liveRef.current.following) liveRef.current.take();
+  };
 
   // ----- data -----
   const savedRevision = useRef(0);
@@ -384,6 +388,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
   // ----- sketch tools -----
   function chooseTool(next: StrokeTool) {
     if (pathEdit) { toast('궤적 찍기를 마친 뒤 스케치할 수 있습니다.', true); return; }
+    setViewerId(null);
     if (drawing && tool === next) { setDrawing(false); return; }
     pauseAll();
     setTool(next);
@@ -765,6 +770,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
 
   function startEdit() {
     if (!version) return;
+    setViewerId(null);
     pauseAll();
     setExpanded(false);
     setEditSegments(version.segments.map((segment) => ({ ...segment, mergedFrom: [...segment.mergedFrom] })));
@@ -787,6 +793,14 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
   // ----- references -----
   const references = data?.references ?? [];
   const draggedRef = dragRefId ? references.find((item) => item.id === dragRefId) : null;
+  const viewerRef = !split && viewerId ? references.find(item => item.id === viewerId) : null;
+  useEffect(() => { setViewerId(null); }, [versionId, viewId, split]);
+  function viewReference(id: string) {
+    setDragRefId(null);
+    pauseAll();
+    setMenu(null);
+    setViewerId(id);
+  }
   const { visibleRefs, dockOpen, setDockOpen, toggleRef } = useReferenceDock(data, version?.id ?? null, selectedSegment, frame);
   const dockRefs = visibleRefs.filter(item => !paneRefIds.has(item.id))
     .sort((a, b) => Number(b.frame != null) - Number(a.frame != null));
@@ -828,7 +842,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
     return true;
   }
   const pastePose = useEffectEvent((event: ClipboardEvent) => {
-    if (!version || !data?.permissions.member || dialog || monitor || document.querySelector('.modal-backdrop, .mobile-actions')) return;
+    if (!version || !data?.permissions.member || dialog || monitor || viewerRef || document.querySelector('.modal-backdrop, .mobile-actions')) return;
     const file = pastedPose(event);
     if (!file) return;
     event.preventDefault();
@@ -923,7 +937,12 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
   const keyHandler = useRef<(event: KeyboardEvent) => void>(() => undefined);
   keyHandler.current = (event: KeyboardEvent) => {
     const target = event.target as HTMLElement;
-    if (target.closest('input, textarea, select, [contenteditable]') || dialog || document.querySelector('.mobile-actions')) return;
+    if (dialog || document.querySelector('.modal-backdrop, .mobile-actions')) return;
+    if (viewerRef) {
+      if (event.key === 'Escape' && (!target.closest('input, textarea, select, [contenteditable]') || target.closest('.ref-pane'))) setViewerId(null);
+      return;
+    }
+    if (target.closest('input, textarea, select, [contenteditable]')) return;
     const key = event.key;
     if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && (event.code === 'KeyC' || key.toLowerCase() === 'c')) {
       if (event.defaultPrevented || !version || window.getSelection()?.toString()) return;
@@ -1143,7 +1162,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
   </header>;
 
   const toolbar = <DrawToolbar canDraw={perms.canComment && !!version} drawing={drawing} tool={tool} onTool={chooseTool} color={color} onColor={setColor}
-    brush={brush} onBrush={setBrush} opacity={opacity} onOpacity={setOpacity} canUndo={ink.canUndo} canRedo={ink.canRedo}
+    brush={brush} onBrush={setBrush} opacity={opacity} onOpacity={setOpacity} canUndo={!viewerRef && ink.canUndo} canRedo={!viewerRef && ink.canRedo}
     onUndo={ink.undo} onRedo={ink.redo} onClear={ink.clear}
     right={version && <>
       {compact && perms.canComment && <button className={`btn sm sketch-switch${drawing ? ' active' : ''}`} aria-pressed={drawing}
@@ -1192,7 +1211,8 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
       <div className="review-body" style={{ flex: 1, minHeight: 0 }}>
         <div className="stage-col">
           <div className={`stage${split ? ' split' : ''}`} style={{ gridTemplateAreas: activeLayout.areas, gridTemplateColumns: activeLayout.cols, gridTemplateRows: activeLayout.rows }}>
-            <Viewport style={{ gridArea: 'a' }} src={mediaUrl(view.id)} videoRef={main.ref} scrubRef={main.scrubRef} onLoaded={() => { main.player.seek(limitFrame(main.player.frame, mainCut ?? { start: 0, end: timelineLength - 1 })); }}
+            {/* Keep the paused work video mounted so returning restores its exact frame and zoom. */}
+            <Viewport style={{ gridArea: 'a', visibility: viewerRef ? 'hidden' : undefined }} src={mediaUrl(view.id)} videoRef={main.ref} scrubRef={main.scrubRef} onLoaded={() => { main.player.seek(limitFrame(main.player.frame, mainCut ?? { start: 0, end: timelineLength - 1 })); }}
               width={view.width} height={view.height} outOfRange={outOfRange}
               label={hud ? <>{!compact && <><span className="tag">V{version.number}</span>{mainCamera}</>}{mainCut ? <span className="tag">A · {mainCut.start}–{mainCut.end}f</span> : selectedSegment && <span className="tag">{selectedSegment.name}</span>}</> : null}
               readout={hud && split ? `${frame}f` : null} date={hud ? <WorkDate version={version} canEdit={perms.canUpload} onSave={saveWorkDate} /> : null}
@@ -1212,6 +1232,13 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
               {ink.error ? <button className="stage-hint ink-error" title={ink.error} onClick={() => void ink.retry()}>스케치 저장 실패 · 다시 시도</button>
                 : (drawing || ink.saving) && <div className="stage-hint ink-status"><I.Pen size={12} />{ink.saving ? '스케치 저장 중…' : frame + 'f · 스케치 자동 저장'}{drawing && <span className="kbd">Esc</span>}</div>}
             </Viewport>
+            {viewerRef && <RefPane solo style={{ gridArea: 'a' }} item={viewerRef} token={shareToken} sync={null} onDuration={reportDuration}
+              label={<>
+                <button className="btn sm" onClick={() => setViewerId(null)} title="작업 영상으로 돌아가기 (Esc)">
+                  <I.ChevronLeft size={14} />작업 영상으로
+                </button>
+                <span className="tag pane-ref-title" title={viewerRef.title}>{viewerRef.title}</span>
+              </>} />}
             {compareView && compareVersion && <Viewport style={{ gridArea: 'b' }} src={mediaUrl(compareView.id)} videoRef={side.ref} scrubRef={side.scrubRef} onLoaded={() => side.player.seek(mapToCompare(main.player.frame))}
               width={compareView.width} height={compareView.height} outOfRange={compareOut} readout={hud ? `${side.player.frame}f` : null} date={hud ? <WorkDate version={compareVersion} canEdit={perms.canUpload} onSave={saveWorkDate} /> : null} shownStrokes={ink.strokes(compareView.id, side.player.frame)} paintOverlay={paintSide}
               label={<>
@@ -1238,9 +1265,9 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
             {extraRefPanes.map((pane) => <RefPane key={`ref-${pane.index}`} style={{ gridArea: pane.index === 0 ? 'c' : 'd' }} item={pane.ref} token={shareToken}
               onDuration={reportDuration} sync={syncFor(pane.index === 0 ? 'C' : 'D', pane.ref, pane.refSync)}
               label={refPaneLabel(pane.sel!, pane.ref, pane.index + 1, (next) => setExtra((list) => list.map((sel, i) => i === pane.index ? next : sel)), () => closeExtraPane(pane.index), '이 화면 닫기')} />)}
-            {draggedRef && <ReferenceDropTargets item={draggedRef} panes={activeLayout.panes} onPlace={placeReference} />}
+            {draggedRef && <ReferenceDropTargets item={draggedRef} panes={activeLayout.panes} onPlace={placeReference} onView={viewReference} />}
           </div>
-          <Timeline frameCount={timelineLength} frame={frame} onSeek={seek} segments={segments} selectedMotion={selectedMotion} onSelectMotion={selectMotion}
+          <Timeline disabled={!!viewerRef} frameCount={timelineLength} frame={frame} onSeek={seek} segments={segments} selectedMotion={selectedMotion} onSelectMotion={selectMotion}
             editing={!!editSegments} onEditStart={pauseAll} onSegmentsChange={setEditSegments} markers={markers} onMarker={(id) => {
               if (id.startsWith('pose-')) { goToPose(Number(id.slice(5))); return; }
               const item = versionFeedback.find((f) => f.id === id);
@@ -1253,7 +1280,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
             range={mainCut ?? selectedSegment} badges={badges} />
           {mainCut && <CompareRangesPanel tracks={tracks} frame={frame} change={editCut}
             reset={() => changeCuts({}, fitRange(tracks[0].bounds, selectedSegment).start)} seek={seek} waiting={waitingForDuration} />}
-          <div className="transport">
+          <div className="transport" inert={!!viewerRef}>
             <button className="btn ghost icon jump-end" onClick={() => seek(main.player.playbackRange().start)} title="처음으로 (Home)"><I.ToStart size={15} /></button>
             <button className="btn ghost icon" onClick={() => step(-1)} title="이전 프레임 (←)"><I.StepBack size={15} /></button>
             <button className="play" onClick={togglePlay} title="재생/정지 (Space)">{playing ? <I.Pause size={16} /> : <I.Play size={16} />}</button>
@@ -1301,7 +1328,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
             <button className="btn sm icon" title="다음 포즈 프레임" aria-label="다음 포즈 프레임" disabled={frame >= poseFrames.at(-1)!}
               onClick={() => goToPose(poseFrames.find(f => f > frame)!)}><I.ChevronRight size={13} /></button>
           </div>}
-          {dockRefs.map((item) => <RefCard key={item.id} item={item} token={shareToken} background={split || !!monitor} onClose={() => toggleRef(item.id)}
+          {dockRefs.map((item) => <RefCard key={item.id} item={item} token={shareToken} background={split || !!monitor || !!viewerRef} onClose={() => toggleRef(item.id)}
             dragHandle={dockDrag.handle(item.id)} dropTarget={perms.member ? dockDrag.target(item.id) : undefined}
             scopeLabel={`${item.versionId ? `V${data.versions.find((v) => v.id === item.versionId)?.number ?? '?'}` : '공통'} · ` + (item.frame != null ? `${item.frame}f 포즈` : item.motionId ? `구간 · ${segments.find((s) => s.motionId === item.motionId || s.mergedFrom.includes(item.motionId!))?.name ?? '이전 구간'}` : '작업 전체')} />)}
         </div> : <button className="ref-dock-rail" onClick={() => setDockOpen(true)} title="레퍼런스 패널 펼치기" aria-label="레퍼런스 패널 펼치기">
@@ -1326,7 +1353,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
             onToggle={(name) => setHiddenPaths((set) => { const next = new Set(set); if (next.has(name)) next.delete(name); else next.add(name); return next; })}
             range={pathRange} onRange={setPathRange} ghostAvailable={!!compareView && !sameVersionCompare} ghost={ghost} onGhost={setGhost}
             edit={pathEdit} advance={advance} onAdvance={setAdvance} frame={frame}
-            onStartEdit={(layer) => { setDrawing(false); setPathEdit({ id: layer.id, points: layer.points }); }} onCancelEdit={() => setPathEdit(null)} onSaveEdit={() => void savePathEdit()}
+            onStartEdit={(layer) => { setViewerId(null); setDrawing(false); setPathEdit({ id: layer.id, points: layer.points }); }} onCancelEdit={() => setPathEdit(null)} onSaveEdit={() => void savePathEdit()}
             onDeleteKey={deleteKeyHere} onCreate={(name) => void createLayer(name)} onImport={() => setDialog('maxImport')}
             onUpdate={(layer, patch) => void updateLayer(layer.id, patch)} onDelete={(layer) => void deleteLayer(layer.id)} saving={savingPath} />}
           {tab === 'refs' && <ReferencesPanel references={references} frame={frame} onGoToPose={goToPose} onReferenceDrag={setDragRefId}

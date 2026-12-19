@@ -8,6 +8,7 @@ import { dragSegment, rangeLabel } from './logic';
 export type Marker = { id: string; frame: number; endFrame?: number | null; done: boolean; sketch: boolean; standalone?: boolean; pose?: boolean };
 
 type Props = {
+  disabled?: boolean;
   frameCount: number;
   frame: number;
   onSeek: (frame: number) => void;
@@ -44,7 +45,7 @@ function trackPointer(target: HTMLDivElement, id: number, update: (event: Pointe
   target.addEventListener('lostpointercapture', stop);
 }
 
-export function Timeline({ frameCount, frame, onSeek, segments, selectedMotion, onSelectMotion, editing, onEditStart, onSegmentsChange, markers, onMarker, feedbackRange, onFeedbackRange, range, badges = {} }: Props) {
+export function Timeline({ disabled, frameCount, frame, onSeek, segments, selectedMotion, onSelectMotion, editing, onEditStart, onSegmentsChange, markers, onMarker, feedbackRange, onFeedbackRange, range, badges = {} }: Props) {
   const lane = useRef<HTMLDivElement>(null);
   const segmentRow = useRef<HTMLDivElement>(null);
   const count = Math.max(1, frameCount);
@@ -100,7 +101,7 @@ export function Timeline({ frameCount, frame, onSeek, segments, selectedMotion, 
   const ticks: number[] = [];
   for (let value = 0; value <= count; value += minorStep) ticks.push(value);
 
-  return <div className="timeline">
+  return <div className="timeline" inert={disabled}>
     <div className="tl-row">
       <div className="tl-label" />
       <div className="tl-lane" ref={lane}>

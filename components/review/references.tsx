@@ -16,8 +16,12 @@ type ClipOptions = { start: number | null; end: number | null; sync?: RefSync | 
 type DragHandle = Pick<HTMLAttributes<HTMLElement>, 'draggable' | 'onDragStart' | 'onDragEnd'>;
 
 /** YouTube embed that repeats only the chosen start–end range. */
-export function YouTubeLoop({ videoId, start, end, sync, onDuration }: ClipOptions & { videoId: string }) {
+export function YouTubeLoop({ videoId, start, end, sync, onDuration, background }: ClipOptions & { videoId: string; background?: boolean }) {
   const host = useRef<HTMLDivElement>(null);
+  const readyPlayer = useRef<YTPlayer | null>(null);
+  useEffect(() => {
+    if (background) readyPlayer.current?.pauseVideo();
+  }, [background]);
   // The iframe is long-lived. Never rebuild it when a playhead moves.
   const latest = useRef({ sync, onDuration });
   latest.current = { sync, onDuration };
@@ -70,6 +74,7 @@ export function YouTubeLoop({ videoId, start, end, sync, onDuration }: ClipOptio
         events: {
           onReady: () => {
             if (cancelled) return;
+            readyPlayer.current = player;
             player?.mute();
             update();
             timer = window.setInterval(update, 100);
@@ -78,7 +83,7 @@ export function YouTubeLoop({ videoId, start, end, sync, onDuration }: ClipOptio
         },
       });
     }).catch(() => { if (host.current) host.current.textContent = '유튜브를 불러오지 못했습니다.'; });
-    return () => { cancelled = true; clearInterval(timer); player?.destroy(); if (host.current) host.current.innerHTML = ''; };
+    return () => { cancelled = true; clearInterval(timer); readyPlayer.current = null; player?.destroy(); if (host.current) host.current.innerHTML = ''; };
   }, [videoId, start, end]);
   return <div className="yt" ref={host} />;
 }
@@ -102,7 +107,7 @@ export function syncedRefFrame(sync: Pick<RefSync, 'frame' | 'base'>, first: num
  * Uploaded reference clip: muted, loops the chosen range, slow-motion speeds and frame-by-frame stepping.
  * With `sync` it stops running on its own and follows the main playhead frame by frame instead.
  */
-export function VideoLoop({ src, start, end, sync = null, onDuration, background = false, dragHandle }: ClipOptions & { src: string; background?: boolean; dragHandle?: DragHandle }) {
+export function VideoLoop({ src, start, end, sync = null, onDuration, background = false, dragHandle, solo }: ClipOptions & { src: string; background?: boolean; dragHandle?: DragHandle; solo?: boolean }) {
   const video = useRef<HTMLVideoElement>(null);
   const [rate, setRate] = useState(1);
   const [paused, setPaused] = useState(false);
@@ -112,6 +117,9 @@ export function VideoLoop({ src, start, end, sync = null, onDuration, background
   const [ready, setReady] = useState(false);
   const [ratio, setRatio] = useState<number>();
   const synced = !!sync;
+  useEffect(() => {
+    if (solo) video.current?.closest<HTMLElement>('.ref-video')?.focus({ preventScroll: true });
+  }, [solo]);
   // A split comparison should not also auto-play every clip in the dock.
   useEffect(() => {
     if (background) video.current?.pause();
@@ -178,17 +186,22 @@ export function VideoLoop({ src, start, end, sync = null, onDuration, background
     }
   }, [target, sync?.playing, sync?.range?.end, synced, ready, src, from, end, range.start, range.end]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const step = (delta: number) => {
+  const seekFrame = (next: number) => {
     const el = video.current;
     if (!el) return;
     el.pause();
+    // Aim at the middle of the frame so the decoder lands on the right picture.
+    el.currentTime = (next + 0.5) / REF_FPS;
+    setFrame(next);
+  };
+  const step = (delta: number) => {
+    const el = video.current;
+    if (!el) return;
     const { first, last } = loopFrames(from, end, el.duration);
     let next = Math.floor(el.currentTime * REF_FPS + 1e-3) + delta;
     if (next > last) next = first;
     if (next < first) next = last;
-    // Aim at the middle of the frame so the decoder lands on the right picture.
-    el.currentTime = (next + 0.5) / REF_FPS;
-    setFrame(next);
+    seekFrame(next);
   };
   const toggle = () => {
     const el = video.current;
@@ -200,6 +213,8 @@ export function VideoLoop({ src, start, end, sync = null, onDuration, background
     const key = event.key;
     if (key === ',' || key === 'ArrowLeft') step(-1);
     else if (key === '.' || key === 'ArrowRight') step(1);
+    else if (solo && ready && key === 'Home') seekFrame(range.start);
+    else if (solo && ready && key === 'End') seekFrame(range.end);
     else if (key === ' ') toggle();
     else return;
     event.preventDefault();
@@ -207,10 +222,11 @@ export function VideoLoop({ src, start, end, sync = null, onDuration, background
   };
 
   const clip = <video ref={video} src={src} muted autoPlay={!synced && !background} playsInline preload={background ? 'metadata' : 'auto'} onClick={toggle}
-    {...dragHandle} title={dragHandle ? '클릭해서 재생·정지, 뷰포트로 끌어서 비교' : undefined}
+    {...dragHandle} title={dragHandle ? '클릭해서 재생·정지, 메인 화면으로 끌어서 보기' : undefined}
     onLoadedMetadata={(e) => {
       const el = e.currentTarget;
       if (el.videoHeight) setRatio(el.videoWidth / el.videoHeight);
+      if (solo) setDuration(el.duration);
       onDuration?.(el.duration);
     }} />;
   return <div className={`ref-video${synced ? ' synced' : ''}`} tabIndex={synced ? -1 : 0} onKeyDown={onKey}>
@@ -224,15 +240,18 @@ export function VideoLoop({ src, start, end, sync = null, onDuration, background
         <button className="btn sm" title="재생/정지 (Space)" aria-label={paused ? '재생' : '정지'} onClick={toggle}>{paused ? '▶︎' : '❚❚'}</button>
         <button className="btn sm" title="다음 프레임 (. 또는 →)" aria-label="다음 프레임" onClick={() => step(1)}>1f ▶︎</button>
       </>}
-      <span className="spacer" />
+      {solo ? <input type="range" className="spacer" aria-label="레퍼런스 재생 위치" disabled={!ready}
+        min={range.start} max={range.end} value={frame} onChange={event => seekFrame(Number(event.target.value))} />
+        : <span className="spacer" />}
       <span className="mono">{target}f</span>
     </div>
   </div>;
 }
 
-/** A reference filling one split-screen pane, with the pane's own controls in the top-left label. */
-export function RefPane({ item, token, label, sync, style, onDuration }: {
+/** A reference filling a comparison pane or the standalone viewer. */
+export function RefPane({ item, token, label, sync, style, onDuration, solo }: {
   item: Reference; token: string | null; label: ReactNode; sync: RefSync | null; style?: CSSProperties;
+  solo?: boolean;
   onDuration: (id: string, seconds: number) => void;
 }) {
   const metadata = (seconds: number) => onDuration(item.id, seconds);
@@ -241,7 +260,7 @@ export function RefPane({ item, token, label, sync, style, onDuration }: {
     <div className="ref-pane-body">
       {item.kind === 'youtube' && <ZoomSurface key={item.id} interactive><YouTubeLoop videoId={item.url} start={item.start} end={item.end} sync={sync} onDuration={metadata} /></ZoomSurface>}
       {item.kind === 'image' && <ZoomSurface key={item.id}><img src={withShare(item.url, token)} alt={item.title} draggable={false} /></ZoomSurface>}
-      {item.kind === 'video' && <VideoLoop key={item.id} src={withShare(item.url, token)} start={item.start} end={item.end} sync={sync} onDuration={metadata} />}
+      {item.kind === 'video' && <VideoLoop key={item.id} src={withShare(item.url, token)} start={item.start} end={item.end} sync={sync} onDuration={metadata} solo={solo} />}
       {item.kind === 'link' && (item.embeddable
         ? <iframe src={item.url} title={item.title} sandbox="allow-scripts allow-same-origin allow-popups" />
         : <div className="empty"><span>이 페이지는 다른 사이트 안에 표시하는 것을 막고 있습니다.</span>
@@ -264,10 +283,11 @@ export function moveId(order: string[], dragged: string, target: string, after: 
 const REFERENCE_DRAG = 'application/x-frame-review-reference';
 
 /** This grid floats above the videos and iframes only while an in-app reference is being dragged. */
-export function ReferenceDropTargets({ panes, item, onPlace }: {
-  panes: number; item: Reference; onPlace: (slot: number, id: string) => void;
+export function ReferenceDropTargets({ panes, item, onPlace, onView }: {
+  panes: number; item: Reference; onPlace: (slot: number, id: string) => void; onView: (id: string) => void;
 }) {
   const [over, setOver] = useState<number | null>(null);
+  const solo = panes === 1 && (item.kind === 'video' || item.kind === 'youtube');
   const areas = panes === 1 ? ['a'] : ['b', 'c', 'd'].slice(0, panes - 1);
   return <div className="ref-drop-grid">
     {areas.map((area, index) => <div key={area} style={{ gridArea: area }}
@@ -282,10 +302,12 @@ export function ReferenceDropTargets({ panes, item, onPlace }: {
       onDrop={(event) => {
         event.preventDefault();
         const id = event.dataTransfer.getData(REFERENCE_DRAG);
-        if (id === item.id) onPlace(index, id);
+        if (id !== item.id) return;
+        if (solo) onView(id);
+        else onPlace(index, id);
       }}>
       <div>
-        <strong>{panes === 1 ? '오른쪽에 비교 화면 열기' : area.toUpperCase() + ' 화면에 놓기'}</strong>
+        <strong>{solo ? '작업 영상 자리에 레퍼런스 보기' : panes === 1 ? '오른쪽에 비교 화면 열기' : area.toUpperCase() + ' 화면에 놓기'}</strong>
         <span>{item.title}</span>
       </div>
     </div>)}
@@ -348,15 +370,15 @@ export function RefCard({ item, onClose, token, scopeLabel, dragHandle, dropTarg
   const href = item.kind === 'youtube' ? `https://www.youtube.com/watch?v=${item.url}&t=${Math.floor(item.start ?? 0)}` : item.kind === 'image' || item.kind === 'video' ? withShare(item.url, token) : item.url;
   return <div className="ref-card" {...dropTarget}>
     <div className="ref-card-head">
-      <div className="ref-card-title" {...dragHandle} title={dragHandle ? '뷰포트로 끌어서 비교하거나 카드 순서 변경' : undefined}>
+      <div className="ref-card-title" {...dragHandle} title={dragHandle ? '메인 화면으로 끌어서 보거나 카드 순서 변경' : undefined}>
         {icon}<span title={item.title}>{item.title}</span>
-        {dragHandle && <span className="drag-grip">⠿ 끌어서 비교</span>}
+        {dragHandle && <span className="drag-grip">⠿ 끌어서 보기</span>}
       </div>
       <a className="btn ghost icon sm" href={href} target="_blank" rel="noreferrer" title="새 탭에서 열기"><External size={13} /></a>
       {onClose && <button className="btn ghost icon sm" onClick={onClose} title="패널 닫기"><X size={13} /></button>}
     </div>
     <div className="ref-card-body">
-      {item.kind === 'youtube' && <YouTubeLoop videoId={item.url} start={item.start} end={item.end} />}
+      {item.kind === 'youtube' && <YouTubeLoop videoId={item.url} start={item.start} end={item.end} background={background} />}
       {item.kind === 'image' && <img {...dragHandle} src={withShare(item.url, token)} alt={item.title} tabIndex={0}
         title={dragHandle ? '뷰포트로 끌어서 비교 · Ctrl+C로 포즈 복사' : 'Ctrl+C로 포즈 복사'} />}
       {item.kind === 'video' && <VideoLoop src={withShare(item.url, token)} start={item.start} end={item.end} background={background} dragHandle={dragHandle} />}
@@ -523,7 +545,9 @@ export function ReferencesPanel({ references, frame, onGoToPose, segments, versi
       </div>
     </div>}
     {references.length > 0 && <div className="side-section" style={{ paddingBottom: 0 }}>
-      {!onCompare && <p className="hint ref-drag-help">레퍼런스를 영상 위로 끌어 놓으면 나란히 볼 수 있어요.</p>}
+      {!onCompare && <p className="hint ref-drag-help">{panes === 1
+        ? '작업 영상 위에 레퍼런스 영상을 끌어 놓으면 그 자리에 표시됩니다. 나란히 보려면 먼저 화면을 분할하세요.'
+        : '레퍼런스를 비교할 화면에 끌어 놓으세요.'}</p>}
       <div className="tabs" role="tablist" aria-label="레퍼런스 보기">
         <button aria-selected={filter === 'current'} onClick={() => setFilter('current')} title="지금 보는 버전 레퍼런스 + 공통 레퍼런스">{current ? `V${current.number}` : '현재 버전'} <span className="muted">{currentCount}</span></button>
         <button aria-selected={filter === 'common'} onClick={() => setFilter('common')} title="모든 버전에 쓰는 공통 레퍼런스만">공통 <span className="muted">{commonCount}</span></button>
@@ -535,7 +559,7 @@ export function ReferencesPanel({ references, frame, onGoToPose, segments, versi
       <h4>{group.label}</h4>
       {group.items.map((item) => <div key={item.id} className="ref-list-entry" {...(canEdit ? drag.target(item.id) : {})}>
         <div className="ref-list-item" {...(!onCompare && editing !== item.id ? drag.handle(item.id) : {})}>
-          <span className="drag-grip" title={canEdit ? '영상 위로 끌어 비교하거나 목록 안에서 순서 바꾸기' : '영상 위로 끌어 비교하기'} aria-hidden>⠿</span>
+          <span className="drag-grip" title={canEdit ? '메인 화면으로 끌어서 보거나 목록 안에서 순서 바꾸기' : '메인 화면으로 끌어서 보기'} aria-hidden>⠿</span>
           <span className="ref-icon">{item.kind === 'image' ? <img src={withShare(item.url, token)} alt={item.title} title="Ctrl+C로 포즈 복사" tabIndex={0} loading="lazy" draggable={false} /> : item.kind === 'youtube' ? <Youtube size={16} /> : item.kind === 'video' ? <Film size={16} /> : <Globe size={16} />}</span>
           <div style={{ minWidth: 0, flex: 1 }}>
             <div style={{ fontSize: 13, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={item.title}>{item.title}</div>

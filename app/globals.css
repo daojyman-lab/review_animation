@@ -590,7 +590,10 @@ details.hint > summary { cursor: pointer; }
 .work-date-input { pointer-events: auto; height: 26px; width: 150px; font-size: 12px; padding: 0 6px; }
 .seg-copy { border: 1px dashed var(--line); border-radius: var(--radius); padding: 10px 12px; display: grid; gap: 8px; margin-bottom: 12px; background: var(--bg-2); }
 
-/* A reference filling a split-screen pane. */
+/* A reference occupying the main viewport or a comparison pane. */
+.timeline[inert], .transport[inert] { opacity: .45; }
+.ref-video-bar input[type="range"] { min-width: 0; margin-inline: 12px; accent-color: var(--accent); cursor: pointer; }
+.stage:not(.split) .ref-pane .viewport-label { max-width: calc(100% - 160px); }
 .ref-pane { display: flex; flex-direction: column; place-items: stretch; }
 .ref-pane-body { flex: 1; min-height: 0; display: flex; flex-direction: column; background: #000; }
 .ref-pane .zoom-surface { flex: 1; }
