@@ -1,4 +1,4 @@
-import type { Feedback, Segment, Version } from '@/lib/types';
+import type { Feedback, Reference, Segment, Version } from '@/lib/types';
 
 export const motionKeys = (segment: Segment) => [segment.motionId, ...segment.mergedFrom];
 
@@ -21,11 +21,7 @@ export function feedbackInSegment(item: Feedback, segment: Segment) {
     : !!item.motionId && (item.motionId === segment.motionId || segment.mergedFrom.includes(item.motionId));
 }
 
-/** Filter root threads only. A motion can span versions with different frame boundaries. */
-export function filterFeedback(versions: Version[], feedback: Feedback[], requested: FeedbackFilters) {
-  const newestFirst = [...versions].sort((a, b) => b.number - a.number);
-  const chosen = versions.find(v => v.id === requested.versionId);
-  const scope = chosen ? [chosen] : newestFirst;
+function motionOptions(scope: Version[]) {
   const motions = new Map<string, { segment: Segment; number: number; shared: boolean }>();
   for (const version of scope) {
     for (const segment of version.segments) {
@@ -34,6 +30,59 @@ export function filterFeedback(versions: Version[], feedback: Feedback[], reques
       else motions.set(segment.motionId, { segment, number: version.number, shared: false });
     }
   }
+  return motions;
+}
+
+export type ReferenceFilters = { versionId: string; motionId: string };
+export const defaultReferenceFilters: ReferenceFilters = { versionId: '', motionId: '' };
+
+/** The default follows the player and includes common references. Explicit versions are exact. */
+export function referenceScope(versions: Version[], currentId: string | null, requested: ReferenceFilters) {
+  const newestFirst = [...versions].sort((a, b) => b.number - a.number);
+  const byId = new Map(versions.map(v => [v.id, v]));
+  const versionId = byId.has(requested.versionId) || ['all', 'common'].includes(requested.versionId) ? requested.versionId : '';
+  const source = byId.get(versionId || currentId || '');
+  const scope = source ? [source] : newestFirst;
+  const motions = motionOptions(scope);
+  const motionId = motions.has(requested.motionId) || ['general', 'poses', 'unassigned'].includes(requested.motionId) ? requested.motionId : '';
+  return { filters: { versionId, motionId }, motions: [...motions.values()], versions: newestFirst, source, scope, byId };
+}
+
+export function filterReferences(versions: Version[], references: Reference[], currentId: string | null, requested: ReferenceFilters) {
+  const { filters, motions, versions: newestFirst, source, scope, byId } = referenceScope(versions, currentId, requested);
+  const { versionId, motionId } = filters;
+  const segmentOf = (item: Reference) => {
+    const version = item.versionId ? byId.get(item.versionId) : source;
+    if (item.frame != null) return version && segmentAt(version.segments, item.frame);
+    if (version) return segmentForMotion(version, item.motionId);
+    for (const candidate of scope) {
+      const match = segmentForMotion(candidate, item.motionId);
+      if (match) return match;
+    }
+  };
+  const items = references.filter(item => {
+    if (item.versionId && !byId.has(item.versionId)) return false;
+    if (!versionId && item.versionId && item.versionId !== currentId) return false;
+    if (versionId === 'common' && item.versionId) return false;
+    if (versionId && source && item.versionId !== versionId) return false;
+    if (!motionId) return true;
+    const general = item.frame == null && !item.motionId;
+    if (motionId === 'general') return general;
+    if (motionId === 'poses') return item.frame != null;
+    if (motionId === 'unassigned') return !general && !segmentOf(item);
+    if (item.motionId === motionId) return true;
+    const segment = segmentOf(item);
+    return !!segment && (segment.motionId === motionId || segment.mergedFrom.includes(motionId));
+  });
+  return { filters, items, motions, versions: newestFirst, source, segmentOf };
+}
+
+/** Filter root threads only. A motion can span versions with different frame boundaries. */
+export function filterFeedback(versions: Version[], feedback: Feedback[], requested: FeedbackFilters) {
+  const newestFirst = [...versions].sort((a, b) => b.number - a.number);
+  const chosen = versions.find(v => v.id === requested.versionId);
+  const scope = chosen ? [chosen] : newestFirst;
+  const motions = motionOptions(scope);
   const motionId = motions.has(requested.motionId) || ['general', 'unassigned'].includes(requested.motionId) ? requested.motionId : '';
   const filters = { ...requested, versionId: chosen?.id ?? '', motionId };
   const replies = new Map<string, Feedback[]>();

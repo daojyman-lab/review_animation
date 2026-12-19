@@ -188,7 +188,7 @@
   .composer .textarea { height: 44px; min-height: 44px; padding: 9px 11px; resize: none; }
   .composer .textarea:focus { height: 66px; }
   .composer-submit .btn { height: 44px; padding-inline: 14px; font-size: 14px; }
-  .ref-add { margin: 10px 12px 0; width: calc(100% - 24px); }
+  .ref-selects .select.sm { padding-inline: 5px; height: 36px; }
   .ref-list-item { padding: 6px 0; gap: 4px; }
   .ref-list-item .drag-grip { display: none; }
   .ref-slot.select { width: 66px; }
@@ -262,6 +262,7 @@
 }
 @media (min-width: 560px) and (max-width: 1100px) and (orientation: landscape), (min-width: 920px) and (max-width: 1100px) {
   .review-body { grid-template: minmax(0, 1fr) / minmax(0, 1fr) clamp(280px, 36vw, 344px); }
+  .review:not(.expanded) .review-body.side-collapsed { grid-template-columns: minmax(0, 1fr) 54px; }
   .side { border-left: 1px solid var(--line); border-top: none; }
   .stage-col .stage { height: auto; flex: 1; }
   .side-tab { padding-inline: 2px; gap: 3px; font-size: 12px; }
@@ -278,7 +279,7 @@
   .draft-banner { padding-block: 0; }
   .transport { padding-block: 2px; }
   .side-scroll { min-height: 74px; }
-  .side .side-tabs { position: sticky; top: 0; z-index: 1; background: var(--panel); }
+  .side .side-head { position: sticky; top: 0; z-index: 1; background: var(--panel); }
   .filter-bar { padding-top: 3px; gap: 3px; }
   .feedback-selects :is(.select.sm, .btn.sm) { min-height: 30px; }
   .filter-bar .chip { min-height: 27px; }

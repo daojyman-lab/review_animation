@@ -27,11 +27,12 @@ import { TrajectoryPanel, MaxImportDialog, type TrajectoryEdit } from './traject
 import { layersForView, paintTrajectory, PATH_COLORS, type PathRange } from './trajectory';
 import { useLive, type LivePane, type LiveState } from './live';
 import { DrawToolbar, LayoutPicker, SKETCH_COLORS, layoutOf, type LayoutId } from './draw-toolbar';
-import { addSegmentAt, copySegments, type CopyMode, defaultFeedbackFilters, feedbackInSegment, filterFeedback, motionKeys, segmentAt, segmentForMotion, splitSegments } from './logic';
+import { addSegmentAt, copySegments, type CopyMode, defaultFeedbackFilters, defaultReferenceFilters, feedbackInSegment, filterFeedback, motionKeys, segmentAt, segmentForMotion, splitSegments } from './logic';
 
 const viewUploadFailed = (names: string[]) => `초안은 만들었지만 ${names.join(', ')} 시점을 올리지 못했습니다. ⋯ 메뉴에서 다시 추가해 주세요.`;
 const HUD_KEY = 'fr_hud';
 const FOLLOW_KEY = 'fr_follow_feedback';
+const SIDE_KEY = 'fr_review_side_collapsed';
 const isoDate = (ms: number) => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const SPEEDS = [0.1, 0.25, 0.5, 1, 1.5, 2];
 const GUEST_KEY = 'fr_guest_name';
@@ -53,13 +54,28 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
   const toast = useToast();
   const [compact, setCompact] = useState(false);
   const [expanded, setExpanded] = useState(false);
+  const [sideOnRight, setSideOnRight] = useState(true);
+  const [folded, setFolded] = useState(false);
+  const sideCollapsed = sideOnRight && folded;
+  function foldSide(value: boolean) {
+    setFolded(value);
+    writeLocal(SIDE_KEY, value ? '1' : '0');
+  }
   const review = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const media = window.matchMedia('(max-width: 1100px)');
+    const right = window.matchMedia('(min-width: 920px), (min-width: 560px) and (orientation: landscape)');
+    const updateSide = () => setSideOnRight(right.matches);
     const update = () => { setCompact(media.matches); setExpanded(false); };
+    setFolded(readLocal(SIDE_KEY) === '1');
+    updateSide();
     update();
     media.addEventListener('change', update);
-    return () => media.removeEventListener('change', update);
+    right.addEventListener('change', updateSide);
+    return () => {
+      media.removeEventListener('change', update);
+      right.removeEventListener('change', updateSide);
+    };
   }, []);
   const act = useAction();
   const [data, setData] = useState<WorkPayload | null>(null);
@@ -95,7 +111,11 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
     if (Number.isFinite(seconds) && seconds > 0) setDurations((prev) => prev[id] === seconds ? prev : { ...prev, [id]: seconds });
   }, []);
   const [selectedMotion, setSelectedMotion] = useState<string | null>(null);
-  const [tab, setTab] = useState<Tab>('feedback');
+  const [tab, setActiveTab] = useState<Tab>('feedback');
+  function setTab(next: Tab) {
+    setActiveTab(next);
+    if (sideCollapsed) foldSide(false);
+  }
   const [loop, setLoop] = useState(true);
   const [hud, setHudState] = useState(true);
   useEffect(() => { if (readLocal(HUD_KEY) === '0') setHudState(false); }, []);
@@ -115,6 +135,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
   useEffect(() => { if (readLocal(FOLLOW_KEY) === '0') setFollowState(false); }, []);
   const setFollow = (value: boolean) => { setFollowState(value); writeLocal(FOLLOW_KEY, value ? '1' : '0'); };
   const [feedbackFilters, setFeedbackFilters] = useState(defaultFeedbackFilters);
+  const [referenceFilters, setReferenceFilters] = useState(defaultReferenceFilters);
   const [editSegments, setEditSegments] = useState<Segment[] | null>(null);
   const [savingSegments, setSavingSegments] = useState(false);
   const [dialog, setDialog] = useState<'version' | 'view' | 'help' | 'guest' | 'maxImport' | null>(null);
@@ -195,7 +216,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
       const requested = chosen.views.find((camera) => camera.id === link.view);
       setViewId(requested?.id ?? resume?.viewId ?? null);
       if (resume && !requested) {
-        if (resume.refsTab) setTab('refs');
+        if (resume.refsTab) setActiveTab('refs');
         if (resume.panes.length) {
           setCompare(resume.panes[0]);
           setExtra(resume.panes.slice(1));
@@ -207,11 +228,12 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
   }, [data, versionId, main.player]);
 
   const version = data?.versions.find((v) => v.id === versionId) ?? null;
-  const feedbackList = useMemo(() => {
+  const reviewVersions = useMemo(() => {
     const versions = data?.versions ?? [];
-    const sources = editSegments ? versions.map(v => v.id === versionId ? { ...v, segments: editSegments } : v) : versions;
-    return filterFeedback(sources, data?.feedback ?? [], feedbackFilters);
-  }, [data?.versions, data?.feedback, versionId, editSegments, feedbackFilters]);
+    return editSegments ? versions.map(v => v.id === versionId ? { ...v, segments: editSegments } : v) : versions;
+  }, [data?.versions, versionId, editSegments]);
+  const feedbackList = useMemo(() => filterFeedback(reviewVersions, data?.feedback ?? [], feedbackFilters),
+    [reviewVersions, data?.feedback, feedbackFilters]);
   const versionFeedback = useMemo(() => feedbackList.groups.find(group => group.version.id === versionId)?.items ?? [], [feedbackList, versionId]);
   const view = version ? version.views.find((v) => v.id === viewId) ?? version.views.find((v) => v.primary) ?? version.views[0] : null;
   const segments = editSegments ?? version?.segments ?? [];
@@ -995,10 +1017,10 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
   // Landing on a frame with feedback (stepping, scrubbing, seeking) brings the feedback tab forward,
   // unless the user is busy editing segments or a path, typing somewhere, or watching playback.
   useEffect(() => {
-    if (!followKey || playing || editSegments || pathEdit) return;
+    if (!followKey || playing || editSegments || pathEdit || sideCollapsed) return;
     const focused = document.activeElement;
     if (focused instanceof HTMLInputElement || focused instanceof HTMLTextAreaElement || focused instanceof HTMLSelectElement) return;
-    setTab('feedback');
+    setActiveTab('feedback');
   }, [followKey]);
   const markers: Marker[] = versionFeedback.filter((item) => item.frame !== null).map((item) => ({
     id: item.id, frame: item.frame!, endFrame: item.endFrame, done: item.done, sketch: item.strokes.length > 0 || !!item.image,
@@ -1017,7 +1039,15 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
     }
     return counts;
   }, [feedbackList, version, versionFeedback, segments]);
+  const pathLayers = version ? layersForView(version.trajectories, view).map((layer) => pathEdit?.id === layer.id ? { ...layer, points: pathEdit.points } : layer) : [];
   const openCount = feedbackList.openCount;
+  const sideTabs = [
+    { id: 'feedback', label: '피드백', Icon: I.Chat, count: openCount },
+    { id: 'segments', label: '구간', Icon: I.Scissors, count: 0 },
+    { id: 'paths', label: '궤적', Icon: I.Loop, count: pathLayers.length },
+    { id: 'refs', label: '레퍼런스', Icon: I.Image, count: references.length },
+  ] as const;
+  const foldLabel = sideCollapsed ? '오른쪽 패널 펼치기' : '오른쪽 패널 접기';
   const shownStrokes = playing || !view ? [] : versionFeedback
     .filter((item) => item.frame === frame && item.strokes.length > 0 && (item.viewId === view.id || (item.viewId === null && view.primary)))
     .flatMap((item) => item.strokes);
@@ -1031,7 +1061,6 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
   const compareOut = compareView && !side.player.covers(side.player.frame) ? `${compareView.name} 시점은 ${side.player.first}–${side.player.last}f 범위만 있습니다` : null;
   const sameVersionCompare = compareVersion?.id === version?.id;
   const hereSegment = segmentAt(segments, frame);
-  const pathLayers = version ? layersForView(version.trajectories, view).map((layer) => pathEdit?.id === layer.id ? { ...layer, points: pathEdit.points } : layer) : [];
   const comparePathLayers = compareVersion ? layersForView(compareVersion.trajectories, compareView) : [];
   const paintMain = (ctx: CanvasRenderingContext2D, w: number, h: number) => {
     if (compareView && ghost && !sameVersionCompare) {
@@ -1208,7 +1237,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
         {perms.canUpload && !editSegments && <button className="btn sm" onClick={startEdit}><I.Scissors size={13} />구간 편집</button>}
         {perms.canUpload && <button className="btn primary sm" onClick={() => void publish()}>리뷰에 공개</button>}
       </div>}
-      <div className="review-body" style={{ flex: 1, minHeight: 0 }}>
+      <div className={`review-body${sideCollapsed ? ' side-collapsed' : ''}`} style={{ flex: 1, minHeight: 0 }}>
         <div className="stage-col">
           <div className={`stage${split ? ' split' : ''}`} style={{ gridTemplateAreas: activeLayout.areas, gridTemplateColumns: activeLayout.cols, gridTemplateRows: activeLayout.rows }}>
             {/* Keep the paused work video mounted so returning restores its exact frame and zoom. */}
@@ -1334,13 +1363,21 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
         </div> : <button className="ref-dock-rail" onClick={() => setDockOpen(true)} title="레퍼런스 패널 펼치기" aria-label="레퍼런스 패널 펼치기">
           <I.ChevronLeft size={14} /><I.Image size={14} /><span>레퍼런스 {dockRefs.length}</span>
         </button>}
-        <aside className="side">
-          <div className="side-tabs" role="tablist">
-            <button className="side-tab" role="tab" aria-selected={tab === 'feedback'} onClick={() => setTab('feedback')}><I.Chat size={14} />피드백{openCount > 0 && <span className="n">{openCount}</span>}</button>
-            <button className="side-tab" role="tab" aria-selected={tab === 'segments'} onClick={() => setTab('segments')}><I.Scissors size={14} />구간</button>
-            <button className="side-tab" role="tab" aria-selected={tab === 'paths'} onClick={() => setTab('paths')}><I.Loop size={14} />궤적{pathLayers.length > 0 && <span className="n">{pathLayers.length}</span>}</button>
-            <button className="side-tab" role="tab" aria-selected={tab === 'refs'} onClick={() => setTab('refs')}><I.Image size={14} />레퍼런스{references.length > 0 && <span className="n">{references.length}</span>}</button>
+        <aside className="side" aria-label="리뷰 패널">
+          <div className="side-head">
+            <div className="side-tabs" role="tablist" aria-label="리뷰 메뉴" aria-orientation={sideCollapsed ? 'vertical' : 'horizontal'}>
+              {sideTabs.map(({ id, label, Icon, count }) => <button key={id} className="side-tab" role="tab"
+                aria-selected={tab === id} aria-label={label} title={count ? `${label} ${count}` : label} onClick={() => setTab(id)}>
+                <Icon size={19} /><span className="side-tab-label">{label}</span>
+                {count > 0 && <span className="n">{count > 99 ? '99+' : count}</span>}
+              </button>)}
+            </div>
+            {sideOnRight && <button className="side-fold" type="button" title={foldLabel} aria-label={foldLabel}
+              aria-expanded={!sideCollapsed} aria-controls="review-side-content" onClick={() => foldSide(!sideCollapsed)}>
+              {sideCollapsed ? <I.ChevronLeft size={18} /> : <I.ChevronRight size={18} />}
+            </button>}
           </div>
+          <div id="review-side-content" className="side-content" hidden={sideCollapsed}>
           {tab === 'feedback' && <FeedbackPanel data={data} version={{ ...version, segments }} frame={frame} list={feedbackList} onFilter={setFeedbackFilters} activeId={activeId} onOpen={openFeedback}
             follow={follow} onFollowChange={setFollow} followIds={followIds} playing={playing}
             rangeText={rangeText} setRangeText={setRangeText} bounds={rangeBounds} range={commentRange} drawing={drawing}
@@ -1357,8 +1394,10 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
             onDeleteKey={deleteKeyHere} onCreate={(name) => void createLayer(name)} onImport={() => setDialog('maxImport')}
             onUpdate={(layer, patch) => void updateLayer(layer.id, patch)} onDelete={(layer) => void deleteLayer(layer.id)} saving={savingPath} />}
           {tab === 'refs' && <ReferencesPanel references={references} frame={frame} onGoToPose={goToPose} onReferenceDrag={setDragRefId}
-            onTrim={openMonitor} onPreview={pauseAll} onCompare={compact ? placeReference : undefined} panes={activeLayout.panes} segments={segments} versions={data.versions} currentVersionId={version?.id ?? null} selectedMotion={selectedMotion} canEdit={perms.member} token={shareToken}
+            filters={referenceFilters} onFilter={setReferenceFilters}
+            onTrim={openMonitor} onPreview={pauseAll} onCompare={compact ? placeReference : undefined} panes={activeLayout.panes} segments={segments} versions={reviewVersions} currentVersionId={version?.id ?? null} selectedMotion={selectedMotion} canEdit={perms.member} token={shareToken}
             hidden={new Set(references.filter((item) => !visibleRefs.includes(item)).map((item) => item.id))} onToggleHidden={toggleRef} onAdd={addReference} onDelete={deleteReference} onEdit={editReference} onDuplicate={duplicateReference} onReorder={(a, b, after) => void reorderReferences(a, b, after)} />}
+          </div>
         </aside>
       </div>
     </div>
