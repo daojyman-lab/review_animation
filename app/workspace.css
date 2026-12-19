@@ -1,0 +1,109 @@
+/* Keep the default review grid until the user places a panel. */
+.review.workspace { grid-template-rows: auto auto minmax(0,1fr) auto; grid-template-columns: minmax(0,1fr); }
+.workspace > .review-top { grid-row: 1; min-height: 52px; }
+.workspace > .tool-bar { grid-row: 2; min-height: 44px; }
+.workspace > .workspace-main { grid-row: 3; min-width: 0; }
+.workspace > .tool-bar.bottom { grid-row: 4; border-top: 1px solid var(--line); border-bottom: 0; }
+.tool-bar.bottom .menu { top: auto !important; bottom: 38px; max-height: calc(100dvh - 80px); overflow-y: auto; }
+.workspace-toggle {
+  flex: none; display: inline-flex; gap: 6px; align-items: center; height: 30px; padding: 0 9px;
+  border: 1px solid var(--line-2); border-radius: 7px; color: var(--text-2);
+  font-size: 12px; font-weight: 600; cursor: pointer; user-select: none;
+}
+.workspace-toggle input { margin: 0; accent-color: var(--accent-2); width: 14px; height: 14px; cursor: pointer; }
+.workspace-toggle svg { display: none; }
+.workspace-toggle:hover, .customizing .workspace-toggle { color: #c6d1ff; background: var(--accent-soft); border-color: #849bff99; }
+.workspace-guide {
+  min-height: 40px; padding: 5px 12px; display: flex; align-items: center; gap: 8px;
+  background: #192138; color: #bac6ec; font-size: 12px; border-bottom: 1px solid #344166;
+}
+.workspace-guide b { color: #e1e7ff; }
+.workspace-grip {
+  flex: none; cursor: grab; display: inline-grid; place-items: center;
+  width: 23px; height: 29px; padding: 0; color: #adbcff; background: var(--accent-soft);
+  border: 1px solid #798fe955; border-radius: 6px; touch-action: none;
+}
+.workspace-grip:hover { border-color: var(--accent); background: #344268; }
+.workspace-grip:active, .customizing .side-tab:active { cursor: grabbing; }
+.customizing .side-head { padding-left: 6px; background: #1a2030; }
+.customizing .side-tab { cursor: grab; touch-action: none; user-select: none; }
+.customizing .side-tab:hover { background: var(--accent-soft); }
+.customizing .ref-dock-head { position: sticky; top: 0; z-index: 2; background: var(--bg-2); }
+.customizing iframe { pointer-events: none; }
+.customizing .tool-bar:not(.drawing) > .workspace-grip:first-child { order: -2; }
+.workspace .review-body { position: relative; min-width: 0; }
+.workspace .review-body.arranged { display: block; background: #090b10; }
+.arranged > [data-panel], .arranged > .ref-dock-rail { position: absolute; min-width: 0; min-height: 0; }
+.arranged > .side { border: 1px solid var(--line); overflow: hidden auto; container: review-panel / inline-size; }
+.arranged .side-head { position: sticky; top: 0; z-index: 3; background: var(--panel); }
+.arranged .stage-col .stage { flex: 1; height: auto; min-height: 0; }
+.workspace .stage-col { container-type: inline-size; }
+.arranged .side-tabs { overflow-x: auto; scrollbar-width: thin; }
+.arranged .feedback-feed { min-height: 125px; }
+.arranged .ref-dock-rail.horizontal { flex-direction: row; justify-content: center; padding: 0; }
+.arranged .ref-dock-rail.horizontal span { writing-mode: horizontal-tb; }
+.arranged .ref-dock-rail.horizontal svg:first-child { transform: rotate(-90deg); }
+.customizing .arranged > [data-panel] { outline: 1px solid #596daa; outline-offset: -1px; }
+.workspace-divider { position: absolute; touch-action: none; z-index: 8; background: #1e2843; }
+.workspace-divider::after { content: ''; position: absolute; background: #879cff; border-radius: 4px; }
+.workspace-divider.x { cursor: col-resize; }
+.workspace-divider.y { cursor: row-resize; }
+.workspace-divider.x::after { width: 2px; height: 32px; left: 2px; top: calc(50% - 16px); }
+.workspace-divider.y::after { height: 2px; width: 32px; top: 2px; left: calc(50% - 16px); }
+.workspace-divider:hover, .workspace-divider:active { background: var(--accent-2); }
+.workspace-preview {
+  position: absolute; pointer-events: none; display: grid; place-items: center; z-index: 24;
+  border: 2px solid #9ab1ff; background: #688aff3b; border-radius: 7px;
+}
+.workspace-preview strong { color: #f3f5ff; background: #273b83; padding: 7px 14px; border: 1px solid #8399ef; border-radius: 7px; box-shadow: var(--shadow); font-size: 13px; }
+.workspace-preview.invalid { background: transparent; border: 0; }
+.workspace-preview.invalid strong { background: #572732; border-color: var(--danger); }
+@container (max-width: 560px) {
+  .workspace .transport { flex-wrap: wrap; justify-content: center; padding: 5px; }
+  .workspace .transport > .muted, .workspace .transport > .spacer,
+  .workspace .transport .jump-end, .workspace .tl-label { display: none; }
+  .workspace .transport .leave-segment { max-width: 120px; overflow: hidden; }
+  .workspace .frame-counter { padding-inline: 2px; min-width: 0; }
+}
+@container (max-width: 430px) {
+  .workspace .transport .btn.sm { padding-inline: 5px; }
+  .workspace .transport .divider { display: none; }
+  .workspace .transport .play { margin: 0; }
+  .workspace .transport .frame-counter input { width: 45px; }
+}
+@container review-panel (max-width: 510px) {
+  .arranged .side-tab svg { display: none; }
+  .arranged .side-tab { padding-inline: 3px; font-size: 12px; }
+  .arranged .side-section > .row { flex-wrap: wrap; }
+}
+@container review-panel (max-width: 350px) {
+  .arranged .side-tab .n { display: none; }
+  .arranged .side-tab { padding-inline: 2px; }
+  .arranged .side-section { padding-inline: 8px; }
+  .arranged .ref-list-item { padding-inline: 0; gap: 4px; }
+}
+@media (min-width: 1101px) and (max-width: 1370px) {
+  .workspace .tool-bar { gap: 6px; padding-inline: 8px; }
+  .workspace .tool-slider input[type="range"] { width: 64px; }
+  .workspace .tool-group { gap: 2px; }
+}
+@media (max-width: 1100px) {
+  .workspace > .review-top { min-height: 48px; }
+  .workspace-guide { padding-inline: 6px; }
+}
+@media (max-width: 760px) {
+  .workspace-toggle { padding-inline: 6px; gap: 4px; }
+  .workspace-toggle span { display: none; }
+  .workspace-toggle svg { display: block; }
+  .workspace-guide > span:first-child { font-size: 0; }
+  .workspace-guide > span:first-child::after { content: '탭을 끌어 배치하세요'; font-size: 12px; }
+}
+@media (max-width: 440px) {
+  .workspace-toggle svg { display: none; }
+  .workspace-guide { gap: 4px; }
+  .workspace-guide > span:first-child::after { content: '배치 편집'; }
+}
+@media (max-height: 520px) {
+  .workspace > .review-top { min-height: 40px; }
+  .workspace > .tool-bar { min-height: 38px; }
+}

@@ -1,13 +1,15 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Activity, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from 'react';
 import { FPS, STATUS_LABEL, type Feedback, type Reference, type ReviewStatus, type Segment, type Stroke, type StrokeTool, type Version, type WorkPayload } from '@/lib/types';
 import { api, avatarColor, withShare } from '../api';
 import { Modal, StatusPill, useAction, useToast } from '../ui';
 import * as I from '../icons';
 import { usePlayer } from './frame-player';
 import { Timeline, type Marker } from './timeline';
+import { useWorkspace } from './use-workspace';
+import type { Tab } from './workspace-layout';
 import { Viewport } from './viewport';
 import { alignedFrame, fitRange, limitFrame, referenceBounds, type CompareCuts, type CompareTrack, type FrameRange } from './compare-ranges';
 import { CompareRangesPanel } from './compare-ranges-panel';
@@ -44,7 +46,6 @@ type Props = {
   headerExtra?: ReactNode;
 };
 
-type Tab = 'feedback' | 'segments' | 'refs' | 'paths';
 /** A split-screen pane: a version/camera view, or a reference when `refId` is set. */
 type PaneSel = LivePane;
 /** When a pane is removed from a split layout, fall back to this one. */
@@ -116,7 +117,12 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
     if (Number.isFinite(seconds) && seconds > 0) setDurations((prev) => prev[id] === seconds ? prev : { ...prev, [id]: seconds });
   }, []);
   const [selectedMotion, setSelectedMotion] = useState<string | null>(null);
-  const [tab, setActiveTab] = useState<Tab>('feedback');
+  // Each group shows its most recently selected tab, including after a merge.
+  const [recent, setRecent] = useState<Tab[]>(['feedback']);
+  const tab = recent[0];
+  function setActiveTab(next: Tab) {
+    setRecent(current => current[0] === next ? current : [next, ...current.filter(id => id !== next)]);
+  }
   function setTab(next: Tab) {
     setActiveTab(next);
     if (sideCollapsed) foldSide(false);
@@ -1054,6 +1060,22 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
   ] as const;
   const foldLabel = `${portrait ? '아래' : '오른쪽'} 패널 ${sideCollapsed ? '펼치기' : '접기'}`;
   const showDock = portrait ? !sideCollapsed && !(compact && expanded) : !compact;
+  const dockState = !showDock || (!dockRefs.length && !poseFrames.length) ? 'closed' : dockOpen ? 'open' : 'rail';
+  const workspace = useWorkspace(panelPosition, dockState, sideCollapsed || (compact && expanded), setTab);
+  const { editing: customizing, geometry, settings } = workspace;
+  const groups = geometry?.groups ?? [{ tabs: workspace.order, box: undefined }];
+  const activeGroups = groups.map(group => ({
+    ...group, active: recent.find(id => group.tabs.includes(id)) ?? group.tabs[0],
+  }));
+  function customize(value: boolean) {
+    if (value) {
+      pauseAll();
+      setExpanded(false);
+      if (sideCollapsed) foldSide(false);
+    }
+    setMenu(null);
+    workspace.toggle(value);
+  }
   const shownStrokes = playing || !view ? [] : versionFeedback
     .filter((item) => item.frame === frame && item.strokes.length > 0 && (item.viewId === view.id || (item.viewId === null && view.primary)))
     .flatMap((item) => item.strokes);
@@ -1176,7 +1198,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
     </div>}
     {(!hud || compact) && mainCamera}
     {compact ? <>
-      {version && <button className="btn ghost icon" aria-label={expanded ? '패널 열기' : '영상 크게 보기'} aria-pressed={expanded}
+      {version && !customizing && <button className="btn ghost icon" aria-label={expanded ? '패널 열기' : '영상 크게 보기'} aria-pressed={expanded}
         onClick={() => setExpanded(!expanded)}>{expanded ? <I.Collapse size={19} /> : <I.Expand size={19} />}</button>}
       <button className="btn ghost icon review-more" onClick={() => setMenu('more')} aria-label="더보기">⋯</button>
       {(menu === 'more' || menu === 'live' || menu === 'status') && <Modal title={data.work.name} onClose={() => setMenu(null)}>
@@ -1194,31 +1216,43 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
     {!perms.member && <button className="btn ghost icon sm" onClick={() => setDialog('help')} title="단축키"><I.Keyboard size={14} /></button>}
     </>}
     {showDock && (dockRefs.length > 0 || poseFrames.length > 0) && <button className={`btn sm${dockOpen ? ' active' : ''}`} onClick={() => setDockOpen(!dockOpen)} title={dockOpen ? "레퍼런스 패널 접기" : "레퍼런스 패널 펼치기"}><I.Image size={13} />레퍼런스 {dockRefs.length}</button>}
+    {version && view && <label className="workspace-toggle" title="커스터마이징">
+      <input type="checkbox" aria-label="커스터마이징" checked={customizing} onChange={e => customize(e.target.checked)} />
+      <span>커스터마이징</span><I.Columns size={15} />
+    </label>}
   </header>;
 
-  const toolbar = <DrawToolbar canDraw={perms.canComment && !!version} drawing={drawing} tool={tool} onTool={chooseTool} color={color} onColor={setColor}
-    brush={brush} onBrush={setBrush} opacity={opacity} onOpacity={setOpacity} canUndo={!viewerRef && ink.canUndo} canRedo={!viewerRef && ink.canRedo}
-    onUndo={ink.undo} onRedo={ink.redo} onClear={ink.clear}
-    right={version && <>
-      {compact && perms.canComment && <button className={`btn sm sketch-switch${drawing ? ' active' : ''}`} aria-pressed={drawing}
-        onClick={() => drawing ? setDrawing(false) : chooseTool(tool)}>{drawing ? <I.Check /> : <I.Pen />}{drawing ? '완료' : '스케치'}</button>}
-      {compact && <button className="btn ghost icon mobile-sound" aria-label={muted ? '소리 켜기' : '음소거'} onClick={() => setMuted(!muted)}><I.Audio muted={muted} size={18} /></button>}
-      {!compact && version && data.versions.length > 1 && <div className="rel" onClick={(event) => event.stopPropagation()}>
-        {compareVersion && !sameVersionCompare
-          ? <button className="btn sm active" onClick={() => { userMove(); setCompare(null); }}><I.Columns size={13} />V{compareVersion.number}과 비교 중<I.X size={12} /></button>
-          : <button className="btn sm" onClick={() => setMenu(menu === 'compare' ? null : 'compare')}><I.Columns size={13} />버전 비교</button>}
-        {menu === 'compare' && <div className="menu" style={{ right: 0, top: 36 }}>
-          {data.versions.filter((v) => v.id !== version.id).map((v) => <button key={v.id} onClick={() => { userMove(); setCompare({ versionId: v.id, viewId: null }); setMenu(null); setEditSegments(null); }}>
-            V{v.number} <span className="spacer" /><StatusPill status={v.status} published={v.published} /></button>)}
+  const toolbar = (bottom: boolean) => {
+    const separate = !compact && perms.canComment;
+    const showView = settings.viewBottom === bottom;
+    const showInk = perms.canComment && (separate ? settings.sketchBottom === bottom : showView);
+    if (!showView && !showInk) return null;
+    return <DrawToolbar canDraw={showInk && !!version} drawing={drawing} tool={tool} onTool={chooseTool} color={color} onColor={setColor}
+      bottom={bottom} handle={separate && showInk ? workspace.grip('sketch', '스케치 도구 이동') : null}
+      brush={brush} onBrush={setBrush} opacity={opacity} onOpacity={setOpacity} canUndo={!viewerRef && ink.canUndo} canRedo={!viewerRef && ink.canRedo}
+      onUndo={ink.undo} onRedo={ink.redo} onClear={ink.clear}
+      right={showView && version && <>
+        {workspace.grip(separate ? 'view' : 'both', separate ? '보기 도구 이동' : '도구 모음 이동')}
+        {compact && perms.canComment && <button className={`btn sm sketch-switch${drawing ? ' active' : ''}`} aria-pressed={drawing}
+          onClick={() => drawing ? setDrawing(false) : chooseTool(tool)}>{drawing ? <I.Check /> : <I.Pen />}{drawing ? '완료' : '스케치'}</button>}
+        {compact && <button className="btn ghost icon mobile-sound" aria-label={muted ? '소리 켜기' : '음소거'} onClick={() => setMuted(!muted)}><I.Audio muted={muted} size={18} /></button>}
+        {!compact && version && data.versions.length > 1 && <div className="rel" onClick={(event) => event.stopPropagation()}>
+          {compareVersion && !sameVersionCompare
+            ? <button className="btn sm active" onClick={() => { userMove(); setCompare(null); }}><I.Columns size={13} />V{compareVersion.number}과 비교 중<I.X size={12} /></button>
+            : <button className="btn sm" onClick={() => setMenu(menu === 'compare' ? null : 'compare')}><I.Columns size={13} />버전 비교</button>}
+          {menu === 'compare' && <div className="menu" style={{ right: 0, top: 36 }}>
+            {data.versions.filter((v) => v.id !== version.id).map((v) => <button key={v.id} onClick={() => { userMove(); setCompare({ versionId: v.id, viewId: null }); setMenu(null); setEditSegments(null); }}>
+              V{v.number} <span className="spacer" /><StatusPill status={v.status} published={v.published} /></button>)}
+          </div>}
         </div>}
-      </div>}
-      {split && <button className={`btn sm cut-toggle${mainCut ? ' active' : ''}`} aria-pressed={!!mainCut}
-        title="화면마다 비교할 재생 구간을 블록으로 지정합니다"
-        onClick={() => changeCuts(mainCut ? null : {}, mainCut ? frame : tracks[0].range.start)}>
-        <I.Scissors size={13} />비교 구간</button>}
-      <button className={`btn sm hud-toggle${hud ? ' active' : ''}`} onClick={() => setHud((value) => !value)} title="HUD 켜기/끄기 (H): 버전·시점 표시, 작업 날짜, 프레임 숫자">HUD</button>
-      <LayoutPicker value={activeLayout.id} onChange={applyLayout} open={menu === 'layout'} onOpen={(open) => setMenu(open ? 'layout' : null)} />
-    </>} />;
+        {split && <button className={`btn sm cut-toggle${mainCut ? ' active' : ''}`} aria-pressed={!!mainCut}
+          title="화면마다 비교할 재생 구간을 블록으로 지정합니다"
+          onClick={() => changeCuts(mainCut ? null : {}, mainCut ? frame : tracks[0].range.start)}>
+          <I.Scissors size={13} />비교 구간</button>}
+        <button className={`btn sm hud-toggle${hud ? ' active' : ''}`} onClick={() => setHud((value) => !value)} title="HUD 켜기/끄기 (H): 버전·시점 표시, 작업 날짜, 프레임 숫자">HUD</button>
+        <LayoutPicker value={activeLayout.id} onChange={applyLayout} open={menu === 'layout'} onOpen={(open) => setMenu(open ? 'layout' : null)} />
+      </>} />;
+  };
 
   if (!version || !view) {
     return <div ref={review} className="review review-empty" style={{ gridTemplateRows: '52px 1fr' }}>
@@ -1233,10 +1267,17 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
   }
 
   return <div ref={review}
-    className={`review${portrait ? ' portrait' : ''}${expanded && compact ? ' expanded' : ''}`} onClick={() => menu && setMenu(null)}>
+    className={`review workspace${customizing ? ' customizing' : ''}${portrait ? ' portrait' : ''}${expanded && compact ? ' expanded' : ''}`} onClick={() => menu && setMenu(null)}>
     {header}
-    {toolbar}
-    <div style={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+    {toolbar(false)}
+    {toolbar(true)}
+    <div className="workspace-main" style={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+      {customizing && <div className="workspace-guide">
+        <span>탭이나 점 6개를 끌어 <b>가장자리에서 분할</b>하거나 <b>가운데에서 합치세요.</b></span>
+        <span className="spacer" />
+        <button type="button" className="btn sm" onClick={workspace.reset}>기본 배치 복원</button>
+        <button type="button" className="btn sm primary" onClick={() => customize(false)}><I.Check size={14} />완료</button>
+      </div>}
       {!version.published && <div className="draft-banner">
         <span className="pill draft">초안</span>
         <span><b>V{version.number}은 아직 리뷰어에게 공개되지 않았습니다.</b> <span className="muted">{previous ? `V${previous.number}의 구간을 불러왔습니다. 경계와 수정 메모를 확인한 뒤 공개하세요.` : '동작 구간을 지정한 뒤 공개하세요.'}</span></span>
@@ -1244,8 +1285,8 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
         {perms.canUpload && !editSegments && <button className="btn sm" onClick={startEdit}><I.Scissors size={13} />구간 편집</button>}
         {perms.canUpload && <button className="btn primary sm" onClick={() => void publish()}>리뷰에 공개</button>}
       </div>}
-      <div className={`review-body${sideCollapsed ? portrait ? ' bottom-collapsed' : ' side-collapsed' : ''}`} style={{ flex: 1, minHeight: 0 }}>
-        <div className="stage-col">
+      <div ref={workspace.bodyRef} className={`review-body${geometry ? ' arranged' : ''}${sideCollapsed ? portrait ? ' bottom-collapsed' : ' side-collapsed' : ''}`} style={{ flex: 1, minHeight: 0 }}>
+        <div className="stage-col" data-panel="stage" style={geometry?.boxes.stage}>
           <div className={`stage${split ? ' split' : ''}`} style={{ gridTemplateAreas: activeLayout.areas, gridTemplateColumns: activeLayout.cols, gridTemplateRows: activeLayout.rows }}>
             {/* Keep the paused work video mounted so returning restores its exact frame and zoom. */}
             <Viewport style={{ gridArea: 'a', visibility: viewerRef ? 'hidden' : undefined }} src={mediaUrl(view.id)} videoRef={main.ref} scrubRef={main.scrubRef} onLoaded={() => { main.player.seek(limitFrame(main.player.frame, mainCut ?? { start: 0, end: timelineLength - 1 })); }}
@@ -1351,8 +1392,9 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
             </>}
           </div>
         </div>
-        {!showDock ? null : !dockRefs.length && !poseFrames.length ? <div /> : dockOpen ? <div className="ref-dock" ref={dock}>
+        {!showDock ? null : !dockRefs.length && !poseFrames.length ? <div /> : dockOpen ? <div className="ref-dock" ref={dock} data-panel="dock" style={geometry?.boxes.dock}>
           <div className="ref-dock-head">
+            {workspace.grip('dock', '레퍼런스 미리보기 이동')}
             <I.Image size={13} /><span>레퍼런스 {dockRefs.length}</span>
             <span className="spacer" />
             <button className="btn ghost icon sm" onClick={() => setDockOpen(false)} title="레퍼런스 패널 접기" aria-label="레퍼런스 패널 접기"><I.ChevronRight size={14} /></button>
@@ -1367,45 +1409,54 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
           {dockRefs.map((item) => <RefCard key={item.id} item={item} token={shareToken} background={split || !!monitor || !!viewerRef} onClose={() => toggleRef(item.id)}
             dragHandle={dockDrag.handle(item.id)} dropTarget={perms.member ? dockDrag.target(item.id) : undefined}
             scopeLabel={`${item.versionId ? `V${data.versions.find((v) => v.id === item.versionId)?.number ?? '?'}` : '공통'} · ` + (item.frame != null ? `${item.frame}f 포즈` : item.motionId ? `구간 · ${segments.find((s) => s.motionId === item.motionId || s.mergedFrom.includes(item.motionId!))?.name ?? '이전 구간'}` : '작업 전체')} />)}
-        </div> : <button className="ref-dock-rail" onClick={() => setDockOpen(true)} title="레퍼런스 패널 펼치기" aria-label="레퍼런스 패널 펼치기">
+        </div> : <button className={`ref-dock-rail${geometry?.boxes.dock?.height === 34 ? ' horizontal' : ''}`} style={geometry?.boxes.dock} onClick={() => setDockOpen(true)} title="레퍼런스 패널 펼치기" aria-label="레퍼런스 패널 펼치기">
           <I.ChevronLeft size={14} /><I.Image size={14} /><span>레퍼런스 {dockRefs.length}</span>
         </button>}
-        <aside className="side" aria-label="리뷰 패널">
-          <div className="side-head">
-            <div className="side-tabs" role="tablist" aria-label="리뷰 메뉴" aria-orientation={sideCollapsed && !portrait ? 'vertical' : 'horizontal'}>
-              {sideTabs.map(({ id, label, Icon, count }) => <button key={id} className="side-tab" role="tab"
-                aria-selected={tab === id} aria-label={label} title={count ? `${label} ${count}` : label} onClick={() => setTab(id)}>
-                <Icon size={19} /><span className="side-tab-label">{label}</span>
-                {count > 0 && <span className="n">{count > 99 ? '99+' : count}</span>}
-              </button>)}
-            </div>
-            {canFold && <button className="side-fold" type="button" title={foldLabel} aria-label={foldLabel}
-              aria-expanded={!sideCollapsed} aria-controls="review-side-content" onClick={() => foldSide(!sideCollapsed)}>
-              {sideCollapsed ? <I.ChevronLeft size={18} /> : <I.ChevronRight size={18} />}
-            </button>}
-          </div>
-          <div id="review-side-content" className="side-content" hidden={sideCollapsed}>
-          {tab === 'feedback' && <FeedbackPanel data={data} version={reviewVersions.find(v => v.id === version.id) ?? version} frame={frame} list={feedbackList} onFilter={setFeedbackFilters} activeId={activeId} onOpen={openFeedback}
-            follow={follow} onFollowChange={setFollow} followIds={followIds} playing={playing}
-            rangeText={rangeText} setRangeText={setRangeText} bounds={rangeBounds} range={commentRange} drawing={drawing}
-            onToggleDraw={() => { if (drawing) setDrawing(false); else chooseTool(tool); }} onSubmit={submitFeedback} onToggleDone={toggleDone} onEdit={editFeedback} onDelete={deleteFeedback} onReassign={reassign} composerRef={composerRef} canReassign={perms.canUpload && !editSegments} />}
-          {tab === 'segments' && <SegmentsPanel version={version} previous={previous} segments={segments} editing={!!editSegments} canEdit={perms.canUpload}
-            selectedMotion={selectedMotion} onSelect={(segment) => selectMotion(segment.motionId)} onChange={setEditSegments} onStartEdit={startEdit}
-            onSplit={splitHere} onAdd={addHere} onSave={() => void saveSegments()} onCancel={() => setEditSegments(null)} saving={savingSegments} frameCount={frameCount}
-            versions={data.versions} onCopy={copyFrom} />}
-          {tab === 'paths' && <TrajectoryPanel view={view} layers={pathLayers} canEdit={perms.member} hidden={hiddenPaths}
-            onToggle={(name) => setHiddenPaths((set) => { const next = new Set(set); if (next.has(name)) next.delete(name); else next.add(name); return next; })}
-            range={pathRange} onRange={setPathRange} ghostAvailable={!!compareView && !sameVersionCompare} ghost={ghost} onGhost={setGhost}
-            edit={pathEdit} advance={advance} onAdvance={setAdvance} frame={frame}
-            onStartEdit={(layer) => { setViewerId(null); setDrawing(false); setPathEdit({ id: layer.id, points: layer.points }); }} onCancelEdit={() => setPathEdit(null)} onSaveEdit={() => void savePathEdit()}
-            onDeleteKey={deleteKeyHere} onCreate={(name) => void createLayer(name)} onImport={() => setDialog('maxImport')}
-            onUpdate={(layer, patch) => void updateLayer(layer.id, patch)} onDelete={(layer) => void deleteLayer(layer.id)} saving={savingPath} />}
-          {tab === 'refs' && <ReferencesPanel references={references} frame={frame} onGoToPose={goToPose} onReferenceDrag={setDragRefId}
-            filters={referenceFilters} onFilter={setReferenceFilters}
-            onTrim={openMonitor} onPreview={pauseAll} onView={viewReference} onCompare={compact && !portrait ? placeReference : undefined} panes={activeLayout.panes} segments={segments} versions={reviewVersions} currentVersionId={version?.id ?? null} selectedMotion={selectedMotion} canEdit={perms.member} token={shareToken}
-            hidden={new Set(references.filter((item) => !visibleRefs.includes(item)).map((item) => item.id))} onToggleHidden={toggleRef} onAdd={addReference} onDelete={deleteReference} onEdit={editReference} onDuplicate={duplicateReference} onReorder={(a, b, after) => void reorderReferences(a, b, after)} />}
-          </div>
-        </aside>
+        {sideTabs.map(({ id: tab, label: panelLabel }) => {
+          const group = activeGroups.find(g => g.active === tab);
+          if (!group && !recent.includes(tab)) return null;
+          return <Activity key={tab} mode={group ? 'visible' : 'hidden'}>
+            <aside className="side" data-panel={tab} aria-label={groups.length > 1 ? panelLabel + ' 패널' : '리뷰 패널'} style={group?.box}>
+              {group && <div className="side-head">
+                {workspace.grip(group.tabs, panelLabel + ' 패널 묶음 이동')}
+                <div className="side-tabs" role="tablist" aria-label="리뷰 메뉴" aria-orientation={sideCollapsed && !portrait ? 'vertical' : 'horizontal'}>
+                  {group.tabs.map(t => sideTabs.find(item => item.id === t)!).map(({ id, label, Icon, count }) => <button key={id} className="side-tab" role="tab"
+                    data-panel-tab={id} onPointerDown={customizing ? e => workspace.begin(e, [id]) : undefined}
+                    aria-selected={tab === id} aria-label={label} title={customizing ? label + ' 탭 이동' : count ? `${label} ${count}` : label} onClick={() => { if (!workspace.dragged.current) setTab(id); }}>
+                    <Icon size={19} /><span className="side-tab-label">{label}</span>
+                    {count > 0 && <span className="n">{count > 99 ? '99+' : count}</span>}
+                  </button>)}
+                </div>
+                {canFold && !customizing && group === activeGroups[0] && <button className="side-fold" type="button" title={foldLabel} aria-label={foldLabel}
+                  aria-expanded={!sideCollapsed} aria-controls={'review-side-content-' + tab} onClick={() => foldSide(!sideCollapsed)}>
+                  {sideCollapsed ? <I.ChevronLeft size={18} /> : <I.ChevronRight size={18} />}
+                </button>}
+              </div>}
+              <div id={'review-side-content-' + tab} className="side-content" hidden={sideCollapsed}>
+                {tab === 'feedback' && <FeedbackPanel data={data} version={reviewVersions.find(v => v.id === version.id) ?? version} frame={frame} list={feedbackList} onFilter={setFeedbackFilters} activeId={activeId} onOpen={openFeedback}
+                  follow={follow} onFollowChange={setFollow} followIds={followIds} playing={playing}
+                  rangeText={rangeText} setRangeText={setRangeText} bounds={rangeBounds} range={commentRange} drawing={drawing}
+                  onToggleDraw={() => { if (drawing) setDrawing(false); else chooseTool(tool); }} onSubmit={submitFeedback} onToggleDone={toggleDone} onEdit={editFeedback} onDelete={deleteFeedback} onReassign={reassign} composerRef={composerRef} canReassign={perms.canUpload && !editSegments} />}
+                {tab === 'segments' && <SegmentsPanel version={version} previous={previous} segments={segments} editing={!!editSegments} canEdit={perms.canUpload}
+                  selectedMotion={selectedMotion} onSelect={(segment) => selectMotion(segment.motionId)} onChange={setEditSegments} onStartEdit={startEdit}
+                  onSplit={splitHere} onAdd={addHere} onSave={() => void saveSegments()} onCancel={() => setEditSegments(null)} saving={savingSegments} frameCount={frameCount}
+                  versions={data.versions} onCopy={copyFrom} />}
+                {tab === 'paths' && <TrajectoryPanel view={view} layers={pathLayers} canEdit={perms.member} hidden={hiddenPaths}
+                  onToggle={(name) => setHiddenPaths((set) => { const next = new Set(set); if (next.has(name)) next.delete(name); else next.add(name); return next; })}
+                  range={pathRange} onRange={setPathRange} ghostAvailable={!!compareView && !sameVersionCompare} ghost={ghost} onGhost={setGhost}
+                  edit={pathEdit} advance={advance} onAdvance={setAdvance} frame={frame}
+                  onStartEdit={(layer) => { setViewerId(null); setDrawing(false); setPathEdit({ id: layer.id, points: layer.points }); }} onCancelEdit={() => setPathEdit(null)} onSaveEdit={() => void savePathEdit()}
+                  onDeleteKey={deleteKeyHere} onCreate={(name) => void createLayer(name)} onImport={() => setDialog('maxImport')}
+                  onUpdate={(layer, patch) => void updateLayer(layer.id, patch)} onDelete={(layer) => void deleteLayer(layer.id)} saving={savingPath} />}
+                {tab === 'refs' && <ReferencesPanel references={references} frame={frame} onGoToPose={goToPose} onReferenceDrag={setDragRefId}
+                  filters={referenceFilters} onFilter={setReferenceFilters}
+                  onTrim={openMonitor} onPreview={pauseAll} onView={viewReference} onCompare={compact && !portrait ? placeReference : undefined} panes={activeLayout.panes} segments={segments} versions={reviewVersions} currentVersionId={version?.id ?? null} selectedMotion={selectedMotion} canEdit={perms.member} token={shareToken}
+                  hidden={new Set(references.filter((item) => !visibleRefs.includes(item)).map((item) => item.id))} onToggleHidden={toggleRef} onAdd={addReference} onDelete={deleteReference} onEdit={editReference} onDuplicate={duplicateReference} onReorder={(a, b, after) => void reorderReferences(a, b, after)} />}
+              </div>
+            </aside>
+          </Activity>;
+        })}
+        {workspace.guides}
       </div>
     </div>
     <MuteSync muted={muted} video={main.player.video} />

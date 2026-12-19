@@ -34,10 +34,12 @@ type Props = {
   onClear: () => void;
   /** Controls on the right side (screen layout, compare). */
   right?: ReactNode;
+  handle?: ReactNode;
+  bottom?: boolean;
 };
 
 /** Top toolbar of the review screen: sketch tools, brush size and opacity, colors, undo/redo. */
-export function DrawToolbar({ canDraw, drawing, tool, onTool, color, onColor, brush, onBrush, opacity, onOpacity, canUndo, canRedo, onUndo, onRedo, onClear, right }: Props) {
+export function DrawToolbar({ canDraw, drawing, tool, onTool, color, onColor, brush, onBrush, opacity, onOpacity, canUndo, canRedo, onUndo, onRedo, onClear, right, handle, bottom }: Props) {
   const [picking, setPicking] = useState(false);
   const eyeDropper = typeof window !== 'undefined' ? (window as unknown as { EyeDropper?: EyeDropperCtor }).EyeDropper : undefined;
 
@@ -51,7 +53,8 @@ export function DrawToolbar({ canDraw, drawing, tool, onTool, color, onColor, br
     setPicking(false);
   }
 
-  return <div className={`tool-bar${drawing ? ' drawing' : ''}`}>
+  return <div className={`tool-bar${drawing ? ' drawing' : ''}${bottom ? ' bottom' : ''}`}>
+    {handle}
     {canDraw && <div className="ink-tools">
       <div className="tool-group" role="toolbar" aria-label="스케치 도구">
         {TOOLS.map((item) => <button key={item.id} className={`tool-btn${drawing && tool === item.id ? ' active' : ''}`} title={item.label} aria-pressed={drawing && tool === item.id}
