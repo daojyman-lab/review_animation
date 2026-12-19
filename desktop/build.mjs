@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
@@ -8,7 +8,13 @@ if (process.platform !== 'win32' || process.arch !== 'x64') throw Error('Windows
 const root = fileURLToPath(new URL('../', import.meta.url));
 process.chdir(root);
 const site = 'tools/desktop/site';
-const output = 'dist/FrameReview';
+const release = 'tools/desktop/release';
+const output = path.join(release, 'FrameReview');
+function checkClosed() {
+  const running = execFileSync('tasklist.exe', ['/FI', 'IMAGENAME eq FrameReview.exe', '/NH']).toString();
+  if (/FrameReview\.exe/i.test(running)) throw Error('프레임 리뷰 창을 모두 닫은 후 다시 실행하세요.');
+}
+checkClosed();
 const run = (exe, args) => execFileSync(exe, args, { stdio: 'inherit', env: {
   ...process.env, FR_DESKTOP_ROOT: root, NEXT_PUBLIC_FR_DESKTOP: '1', NEXT_TELEMETRY_DISABLED: '1',
   SYNC_DISABLED: '1', DATA_DIR: path.resolve('tools/desktop/build-data'),
@@ -26,9 +32,9 @@ run(process.execPath, ['node_modules/next/dist/bin/next', 'build', site]);
 const standalone = path.join(site, '.next/standalone');
 const server = path.join(standalone, site);
 if (!existsSync(path.join(server, 'server.js'))) throw Error('서버 빌드 위치를 확인하세요.');
-// Only replace the generated runtime. Never remove user files beside the executable.
+// Prepare the entire update separately. A failed download or compile leaves the app intact.
 const runtime = path.join(output, 'runtime');
-rmSync(runtime, { recursive: true, force: true });
+rmSync(release, { recursive: true, force: true });
 mkdirSync(runtime, { recursive: true });
 for (const name of ['server.js', 'package.json', '.next']) {
   cpSync(path.join(server, name), path.join(runtime, name), { recursive: true });
@@ -58,3 +64,31 @@ icon.writeUInt32LE(png.length, 14);
 icon.writeUInt32LE(icon.length, 18);
 writeFileSync('tools/desktop/app.ico', Buffer.concat([icon, png]));
 run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'RemoteSigned', '-File', 'desktop/package.ps1', process.version]);
+
+checkClosed();
+const previous = 'tools/desktop/previous';
+rmSync(previous, { recursive: true, force: true });
+mkdirSync(previous, { recursive: true });
+mkdirSync('dist/FrameReview', { recursive: true });
+// Replace only generated files. Leave shortcuts, user files and the data folder alone.
+const installed = [];
+const saved = [];
+try {
+  for (const file of [...readdirSync(output).map(name => path.join('FrameReview', name)), 'FrameReview-Windows-x64.zip']) {
+    const dest = path.join('dist', file);
+    const backup = path.join(previous, path.basename(file));
+    if (existsSync(dest)) {
+      renameSync(dest, backup);
+      saved.push([backup, dest]);
+    }
+    const src = path.join(release, file);
+    renameSync(src, dest);
+    installed.push([dest, src]);
+  }
+} catch (error) {
+  for (const [dest, src] of installed.reverse()) renameSync(dest, src);
+  for (const [backup, dest] of saved) renameSync(backup, dest);
+  throw error;
+}
+console.log('Ready: dist/FrameReview/FrameReview.exe');
+console.log('Ready: dist/FrameReview-Windows-x64.zip');

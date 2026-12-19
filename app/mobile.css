@@ -190,7 +190,6 @@
   .composer-submit .btn { height: 44px; padding-inline: 14px; font-size: 14px; }
   .ref-selects .select.sm { padding-inline: 5px; height: 36px; }
   .ref-list-item { padding: 6px 0; gap: 4px; }
-  .ref-list-item .drag-grip { display: none; }
   .ref-slot.select { width: 66px; }
   .ref-list-item .ref-icon { margin-right: 6px; }
   .ref-list-entry .hint { overflow-wrap: anywhere; }
@@ -260,7 +259,7 @@
   .toolbar .btn > svg, .tool-bar:has(.cut-toggle) .mobile-sound, .side-tab .n { display: none; }
   .review-top { gap: 1px; }
 }
-@media (min-width: 560px) and (max-width: 1100px) and (orientation: landscape), (min-width: 920px) and (max-width: 1100px) {
+@media (min-width: 560px) and (max-width: 1100px) and (orientation: landscape) {
   .review-body { grid-template: minmax(0, 1fr) / minmax(0, 1fr) clamp(280px, 36vw, 344px); }
   .review:not(.expanded) .review-body.side-collapsed { grid-template-columns: minmax(0, 1fr) 54px; }
   .side { border-left: 1px solid var(--line); border-top: none; }
@@ -291,6 +290,25 @@
 }
 
 /* Reference in/out monitor */
+/* Keep both the reference dock and the review panel below the full-width video. */
+.review.portrait:not(.expanded) .review-body {
+  grid-template: min(60%, calc(56.25vw + 160px)) minmax(0, 1fr) / auto minmax(0, 1fr);
+}
+.review.portrait:not(.expanded) .review-body:has(.stage.split) { grid-template-rows: 65% minmax(0, 1fr); }
+.review.portrait:not(.expanded) .review-body.bottom-collapsed { grid-template: minmax(0, 1fr) auto / minmax(0, 1fr); }
+.portrait .stage-col { grid-column: 1 / -1; }
+.portrait .stage-col .stage { flex: 1; height: auto; }
+.portrait .ref-dock { width: clamp(240px, 40vw, 520px); border-left: 0; }
+.portrait :is(.ref-dock, .ref-dock-rail, .side) { border-top: 1px solid var(--line); }
+.portrait .side { border-left: 1px solid var(--line); }
+.portrait .side-fold svg { transform: rotate(90deg); }
+.portrait .side-tab svg { display: block; }
+.portrait .bottom-collapsed .side-tab { flex: 1; }
+@media (max-width: 850px) {
+  .portrait .side-tab svg, .portrait .side-tab .n { display: none; }
+  .bottom-collapsed .side-tab svg { display: block; }
+}
+
 .ref-trim.btn { font-family: var(--font); font-weight: 650; color: #b5c4ff; }
 .source-monitor { display: grid; gap: 10px; min-width: 0; grid-template-columns: minmax(0, 1fr); }
 .source-name { color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

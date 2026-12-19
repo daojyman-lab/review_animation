@@ -282,13 +282,20 @@ export function moveId(order: string[], dragged: string, target: string, after: 
 }
 
 const REFERENCE_DRAG = 'application/x-frame-review-reference';
+const canViewSolo = (item: Reference, panes: number) => panes === 1 && (item.kind === 'video' || item.kind === 'youtube');
+
+function DragGrip() {
+  return <svg aria-hidden width="14" height="20" viewBox="0 0 14 20" fill="currentColor">
+    {[4, 10, 16].map(y => <g key={y}><circle cx="4" cy={y} r="1.7" /><circle cx="10" cy={y} r="1.7" /></g>)}
+  </svg>;
+}
 
 /** This grid floats above the videos and iframes only while an in-app reference is being dragged. */
 export function ReferenceDropTargets({ panes, item, onPlace, onView }: {
   panes: number; item: Reference; onPlace: (slot: number, id: string) => void; onView: (id: string) => void;
 }) {
   const [over, setOver] = useState<number | null>(null);
-  const solo = panes === 1 && (item.kind === 'video' || item.kind === 'youtube');
+  const solo = canViewSolo(item, panes);
   const areas = panes === 1 ? ['a'] : ['b', 'c', 'd'].slice(0, panes - 1);
   return <div className="ref-drop-grid">
     {areas.map((area, index) => <div key={area} style={{ gridArea: area }}
@@ -308,7 +315,7 @@ export function ReferenceDropTargets({ panes, item, onPlace, onView }: {
         else onPlace(index, id);
       }}>
       <div>
-        <strong>{solo ? '작업 영상 자리에 레퍼런스 보기' : panes === 1 ? '오른쪽에 비교 화면 열기' : area.toUpperCase() + ' 화면에 놓기'}</strong>
+        <strong>{solo ? '작업 영상 자리에 레퍼런스 보기' : panes === 1 ? '비교 화면 열기' : area.toUpperCase() + ' 화면에 놓기'}</strong>
         <span>{item.title}</span>
       </div>
     </div>)}
@@ -373,7 +380,7 @@ export function RefCard({ item, onClose, token, scopeLabel, dragHandle, dropTarg
     <div className="ref-card-head">
       <div className="ref-card-title" {...dragHandle} title={dragHandle ? '메인 화면으로 끌어서 보거나 카드 순서 변경' : undefined}>
         {icon}<span title={item.title}>{item.title}</span>
-        {dragHandle && <span className="drag-grip">⠿ 끌어서 보기</span>}
+        {dragHandle && <span className="drag-grip"><DragGrip />끌어서 보기</span>}
       </div>
       <a className="btn ghost icon sm" href={href} target="_blank" rel="noreferrer" title="새 탭에서 열기"><External size={13} /></a>
       {onClose && <button className="btn ghost icon sm" onClick={onClose} title="패널 닫기"><X size={13} /></button>}
@@ -426,13 +433,14 @@ type PanelProps = {
   onDuplicate: (item: Reference, patch: RefPatch) => Promise<boolean>;
   onReorder: (dragged: string, target: string, after: boolean) => void;
   onReferenceDrag: (id: string | null) => void;
+  onView: (id: string) => void;
   onCompare?: (slot: number, refId: string) => void;
   panes: number;
 };
 
 export type RefPatch = { title?: string; url?: string; start?: number | null; end?: number | null; versionId?: string | null; motionId?: string | null; frame?: number | null };
 
-export function ReferencesPanel({ references, frame, onGoToPose, segments, versions, filters, onFilter, currentVersionId, selectedMotion, canEdit, token, hidden, onToggleHidden, onAdd, onDelete, onEdit, onDuplicate, onReorder, onReferenceDrag, onCompare, panes, onPreview, onTrim }: PanelProps) {
+export function ReferencesPanel({ references, frame, onGoToPose, segments, versions, filters, onFilter, currentVersionId, selectedMotion, canEdit, token, hidden, onToggleHidden, onAdd, onDelete, onEdit, onDuplicate, onReorder, onReferenceDrag, onView, onCompare, panes, onPreview, onTrim }: PanelProps) {
   const [preview, setPreview] = useState<File | string | null>(null);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [showAdd, setShowAdd] = useState(!onCompare && !references.length);
@@ -573,15 +581,18 @@ export function ReferencesPanel({ references, frame, onGoToPose, segments, versi
         <button className="btn primary sm" disabled={busy || (mode === 'url' && !url.trim())} onClick={() => void submit()}>추가</button>
       </div>
     </div>}
-    {list.items.length > 0 && !onCompare && <p className="hint ref-drag-help">{panes === 1
-        ? '작업 영상 위에 레퍼런스 영상을 끌어 놓으면 그 자리에 표시됩니다. 나란히 보려면 먼저 화면을 분할하세요.'
+    {list.items.length > 0 && <p className="hint ref-drag-help">{panes === 1
+        ? '영상 왼쪽의 점 6개를 누르거나 작업 화면으로 끌면 그 자리에 레퍼런스 영상이 표시됩니다.'
         : '레퍼런스를 비교할 화면에 끌어 놓으세요.'}</p>}
     {references.length > 0 && !list.items.length && <div className="side-section"><span className="hint">조건에 맞는 레퍼런스가 없습니다.</span></div>}
     {groups.map((group) => group.items.length > 0 && <div className="side-section" key={group.key}>
       <h4>{group.label}</h4>
       {group.items.map((item) => <div key={item.id} className="ref-list-entry" {...(canEdit ? drag.target(item.id) : {})}>
-        <div className="ref-list-item" {...(!onCompare && editing !== item.id ? drag.handle(item.id) : {})}>
-          <span className="drag-grip" title={canEdit ? '메인 화면으로 끌어서 보거나 목록 안에서 순서 바꾸기' : '메인 화면으로 끌어서 보기'} aria-hidden>⠿</span>
+        <div className="ref-list-item" {...(editing !== item.id ? drag.handle(item.id) : {})}>
+          {editing !== item.id && (canViewSolo(item, panes)
+            ? <button type="button" className="drag-grip" title="클릭하거나 작업 화면으로 끌어서 보기"
+                aria-label={item.title + ' 작업 영상 자리에 보기'} onClick={() => onView(item.id)}><DragGrip /></button>
+            : <span className="drag-grip" title={canEdit ? '작업 화면으로 끌어서 보거나 목록 안에서 순서 바꾸기' : '작업 화면으로 끌어서 보기'}><DragGrip /></span>)}
           <span className="ref-icon">{item.kind === 'image' ? <img src={withShare(item.url, token)} alt={item.title} title="Ctrl+C로 포즈 복사" tabIndex={0} loading="lazy" draggable={false} /> : item.kind === 'youtube' ? <Youtube size={16} /> : item.kind === 'video' ? <Film size={16} /> : <Globe size={16} />}</span>
           <div style={{ minWidth: 0, flex: 1 }}>
             <div style={{ fontSize: 13, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={item.title}>{item.title}</div>

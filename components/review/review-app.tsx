@@ -54,9 +54,11 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
   const toast = useToast();
   const [compact, setCompact] = useState(false);
   const [expanded, setExpanded] = useState(false);
-  const [sideOnRight, setSideOnRight] = useState(true);
+  const [panelPosition, setPanelPosition] = useState<'right' | 'bottom' | 'mobile'>('right');
+  const portrait = panelPosition === 'bottom';
+  const canFold = panelPosition !== 'mobile';
   const [folded, setFolded] = useState(false);
-  const sideCollapsed = sideOnRight && folded;
+  const sideCollapsed = canFold && folded;
   function foldSide(value: boolean) {
     setFolded(value);
     writeLocal(SIDE_KEY, value ? '1' : '0');
@@ -64,17 +66,20 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
   const review = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const media = window.matchMedia('(max-width: 1100px)');
-    const right = window.matchMedia('(min-width: 920px), (min-width: 560px) and (orientation: landscape)');
-    const updateSide = () => setSideOnRight(right.matches);
+    const right = window.matchMedia('(min-width: 560px) and (orientation: landscape)');
+    const bottom = window.matchMedia('(min-width: 680px) and (orientation: portrait)');
+    const updateSide = () => setPanelPosition(bottom.matches ? 'bottom' : right.matches ? 'right' : 'mobile');
     const update = () => { setCompact(media.matches); setExpanded(false); };
     setFolded(readLocal(SIDE_KEY) === '1');
     updateSide();
     update();
     media.addEventListener('change', update);
     right.addEventListener('change', updateSide);
+    bottom.addEventListener('change', updateSide);
     return () => {
       media.removeEventListener('change', update);
       right.removeEventListener('change', updateSide);
+      bottom.removeEventListener('change', updateSide);
     };
   }, []);
   const act = useAction();
@@ -465,7 +470,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
     if (!split) {
       setCompare(next);
       setExtra([]);
-      setLayout(compact && window.matchMedia('(orientation: portrait)').matches ? '2v' : '2h');
+      setLayout(window.matchMedia('(orientation: portrait)').matches ? '2v' : '2h');
     } else if (index === 0) setCompare(next);
     else setExtra((list) => list.map((sel, i) => i === index - 1 ? next : sel));
   }
@@ -1047,7 +1052,8 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
     { id: 'paths', label: '궤적', Icon: I.Loop, count: pathLayers.length },
     { id: 'refs', label: '레퍼런스', Icon: I.Image, count: references.length },
   ] as const;
-  const foldLabel = sideCollapsed ? '오른쪽 패널 펼치기' : '오른쪽 패널 접기';
+  const foldLabel = `${portrait ? '아래' : '오른쪽'} 패널 ${sideCollapsed ? '펼치기' : '접기'}`;
+  const showDock = portrait ? !sideCollapsed && !(compact && expanded) : !compact;
   const shownStrokes = playing || !view ? [] : versionFeedback
     .filter((item) => item.frame === frame && item.strokes.length > 0 && (item.viewId === view.id || (item.viewId === null && view.primary)))
     .flatMap((item) => item.strokes);
@@ -1181,13 +1187,13 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
       </Modal>}
     </> : <>
       {versionActions}
-    {references.length > 0 && <button className={`btn sm${dockOpen ? ' active' : ''}`} onClick={() => setDockOpen(!dockOpen)} title={dockOpen ? "레퍼런스 패널 접기" : "레퍼런스 패널 펼치기"}><I.Image size={13} />레퍼런스 {dockRefs.length}</button>}
     {perms.member && version && <div className="rel">
       <button className="btn ghost icon sm" onClick={() => setMenu(menu === 'more' ? null : 'more')} aria-label="더보기">⋯</button>
       {menu === 'more' && <div className="menu" style={{ right: 0, top: 36 }}>{moreItems}</div>}
     </div>}
     {!perms.member && <button className="btn ghost icon sm" onClick={() => setDialog('help')} title="단축키"><I.Keyboard size={14} /></button>}
     </>}
+    {showDock && (dockRefs.length > 0 || poseFrames.length > 0) && <button className={`btn sm${dockOpen ? ' active' : ''}`} onClick={() => setDockOpen(!dockOpen)} title={dockOpen ? "레퍼런스 패널 접기" : "레퍼런스 패널 펼치기"}><I.Image size={13} />레퍼런스 {dockRefs.length}</button>}
   </header>;
 
   const toolbar = <DrawToolbar canDraw={perms.canComment && !!version} drawing={drawing} tool={tool} onTool={chooseTool} color={color} onColor={setColor}
@@ -1226,7 +1232,8 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
     </div>;
   }
 
-  return <div ref={review} className={`review${expanded && compact ? ' expanded' : ''}`} onClick={() => menu && setMenu(null)}>
+  return <div ref={review} data-work={workId} data-version={version?.id} data-view={view?.id} data-frame={frame}
+    className={`review${portrait ? ' portrait' : ''}${expanded && compact ? ' expanded' : ''}`} onClick={() => menu && setMenu(null)}>
     {header}
     {toolbar}
     <div style={{ display: 'flex', flexDirection: 'column', minHeight: 0 }}>
@@ -1237,7 +1244,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
         {perms.canUpload && !editSegments && <button className="btn sm" onClick={startEdit}><I.Scissors size={13} />구간 편집</button>}
         {perms.canUpload && <button className="btn primary sm" onClick={() => void publish()}>리뷰에 공개</button>}
       </div>}
-      <div className={`review-body${sideCollapsed ? ' side-collapsed' : ''}`} style={{ flex: 1, minHeight: 0 }}>
+      <div className={`review-body${sideCollapsed ? portrait ? ' bottom-collapsed' : ' side-collapsed' : ''}`} style={{ flex: 1, minHeight: 0 }}>
         <div className="stage-col">
           <div className={`stage${split ? ' split' : ''}`} style={{ gridTemplateAreas: activeLayout.areas, gridTemplateColumns: activeLayout.cols, gridTemplateRows: activeLayout.rows }}>
             {/* Keep the paused work video mounted so returning restores its exact frame and zoom. */}
@@ -1344,7 +1351,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
             </>}
           </div>
         </div>
-        {compact ? null : !dockRefs.length && !poseFrames.length ? <div /> : dockOpen ? <div className="ref-dock" ref={dock}>
+        {!showDock ? null : !dockRefs.length && !poseFrames.length ? <div /> : dockOpen ? <div className="ref-dock" ref={dock}>
           <div className="ref-dock-head">
             <I.Image size={13} /><span>레퍼런스 {dockRefs.length}</span>
             <span className="spacer" />
@@ -1365,14 +1372,14 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
         </button>}
         <aside className="side" aria-label="리뷰 패널">
           <div className="side-head">
-            <div className="side-tabs" role="tablist" aria-label="리뷰 메뉴" aria-orientation={sideCollapsed ? 'vertical' : 'horizontal'}>
+            <div className="side-tabs" role="tablist" aria-label="리뷰 메뉴" aria-orientation={sideCollapsed && !portrait ? 'vertical' : 'horizontal'}>
               {sideTabs.map(({ id, label, Icon, count }) => <button key={id} className="side-tab" role="tab"
                 aria-selected={tab === id} aria-label={label} title={count ? `${label} ${count}` : label} onClick={() => setTab(id)}>
                 <Icon size={19} /><span className="side-tab-label">{label}</span>
                 {count > 0 && <span className="n">{count > 99 ? '99+' : count}</span>}
               </button>)}
             </div>
-            {sideOnRight && <button className="side-fold" type="button" title={foldLabel} aria-label={foldLabel}
+            {canFold && <button className="side-fold" type="button" title={foldLabel} aria-label={foldLabel}
               aria-expanded={!sideCollapsed} aria-controls="review-side-content" onClick={() => foldSide(!sideCollapsed)}>
               {sideCollapsed ? <I.ChevronLeft size={18} /> : <I.ChevronRight size={18} />}
             </button>}
@@ -1395,7 +1402,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
             onUpdate={(layer, patch) => void updateLayer(layer.id, patch)} onDelete={(layer) => void deleteLayer(layer.id)} saving={savingPath} />}
           {tab === 'refs' && <ReferencesPanel references={references} frame={frame} onGoToPose={goToPose} onReferenceDrag={setDragRefId}
             filters={referenceFilters} onFilter={setReferenceFilters}
-            onTrim={openMonitor} onPreview={pauseAll} onCompare={compact ? placeReference : undefined} panes={activeLayout.panes} segments={segments} versions={reviewVersions} currentVersionId={version?.id ?? null} selectedMotion={selectedMotion} canEdit={perms.member} token={shareToken}
+            onTrim={openMonitor} onPreview={pauseAll} onView={viewReference} onCompare={compact && !portrait ? placeReference : undefined} panes={activeLayout.panes} segments={segments} versions={reviewVersions} currentVersionId={version?.id ?? null} selectedMotion={selectedMotion} canEdit={perms.member} token={shareToken}
             hidden={new Set(references.filter((item) => !visibleRefs.includes(item)).map((item) => item.id))} onToggleHidden={toggleRef} onAdd={addReference} onDelete={deleteReference} onEdit={editReference} onDuplicate={duplicateReference} onReorder={(a, b, after) => void reorderReferences(a, b, after)} />}
           </div>
         </aside>

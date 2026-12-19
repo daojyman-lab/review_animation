@@ -16,11 +16,14 @@ internal sealed class FrameReview : Form
     readonly WebView2 view = new WebView2();
     readonly Label status = new Label();
     readonly LocalServer server;
-    readonly Button back, forward, reload;
+    readonly Button back, forward, reload, openPlayer;
+    readonly FlowLayoutPanel bar;
+    readonly ReviewPlayer player;
+    bool started, closing, stopped;
     Uri home;
 
     [STAThread]
-    static void Main()
+    static void Main(string[] args)
     {
         bool first;
         using (var mutex = new Mutex(true, @"Local\FrameReview.Desktop", out first)) {
@@ -30,11 +33,14 @@ internal sealed class FrameReview : Form
             }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            using (var app = new FrameReview(null)) Application.Run(app);
+            using (var app = new FrameReview(null)) {
+                if (args.Length > 0 && File.Exists(args[0])) app.Shown += delegate { app.player.OpenFile(args[0], false); };
+                Application.Run(app);
+            }
         }
     }
 
-    static Button ActionButton(string text, int width, EventHandler click, bool primary = false)
+    internal static Button ActionButton(string text, int width, EventHandler click, bool primary = false)
     {
         var button = new Button {
             Text = text, AutoSize = false, Size = new Size(width, 30), FlatStyle = FlatStyle.Flat,
@@ -57,20 +63,22 @@ internal sealed class FrameReview : Form
         Font = new Font("맑은 고딕", 9F);
         AutoScaleMode = AutoScaleMode.Dpi;
         AutoScaleDimensions = new SizeF(96, 96);
-        MinimumSize = new Size(780, 540);
+        MinimumSize = new Size(540, 600);
         ClientSize = new Size(1440, 900);
         StartPosition = FormStartPosition.CenterScreen;
         WindowState = FormWindowState.Maximized;
-        var bar = new FlowLayoutPanel {
+        bar = new FlowLayoutPanel {
             Dock = DockStyle.Top, Height = 44, Padding = new Padding(8, 7, 8, 7),
-            WrapContents = false, BackColor = Surface
+            AutoSize = true, WrapContents = true, BackColor = Surface
         };
         back = ActionButton("←", 36, delegate { view.GoBack(); });
         forward = ActionButton("→", 36, delegate { view.GoForward(); });
         reload = ActionButton("새로고침", 82, delegate { view.Reload(); });
         back.Enabled = forward.Enabled = reload.Enabled = false;
-        bar.Controls.AddRange(new Control[] { back, forward, reload });
+        openPlayer = ActionButton("플레이어로 열기", 138, OpenPlayer, true);
+        bar.Controls.AddRange(new Control[] { openPlayer, back, forward, reload });
         if (server != null) {
+            bar.Controls.Add(ActionButton("플레이어", 86, delegate { ShowPlayer(); }));
             bar.Controls.Add(ActionButton("내 PC", 74, delegate {
                 if (home != null && view.CoreWebView2 != null) view.Source = home;
             }));
@@ -95,11 +103,66 @@ internal sealed class FrameReview : Form
         Controls.Add(status);
         Controls.Add(view);
         Controls.Add(bar);
-        Shown += Start;
+        player = new ReviewPlayer(ShowProjects, server == null ? null : new EventHandler(OpenShare));
+        Controls.Add(player);
+        player.BringToFront();
+        player.Visible = address == null;
+        bar.Visible = view.Visible = status.Visible = address != null;
+        if (address != null) Shown += Start;
+    }
+
+    void ShowProjects(object sender, EventArgs e)
+    {
+        player.PauseAll();
+        player.Visible = false;
+        bar.Visible = view.Visible = true;
+        if (!started) { status.Visible = true; Start(sender, e); }
+        else if (view.CoreWebView2 != null) view.CoreWebView2.Resume();
+    }
+
+    async void ShowPlayer()
+    {
+        bar.Visible = view.Visible = status.Visible = false;
+        player.Visible = true;
+        player.Focus();
+        var core = view.CoreWebView2;
+        if (core == null) return;
+        try {
+            await core.ExecuteScriptAsync("document.querySelectorAll('video,audio').forEach(v => v.pause())");
+            if (!IsDisposed && player.Visible) await core.TrySuspendAsync();
+        } catch (InvalidOperationException) { }
+    }
+
+    async void OpenPlayer(object sender, EventArgs e)
+    {
+        if (view.CoreWebView2 == null || !SameOrigin(view.Source)) return;
+        ReviewSource source = null;
+        openPlayer.Enabled = false;
+        openPlayer.Text = "불러오는 중…";
+        try {
+            var page = view.Source;
+            source = await ReviewSource.Open(view.CoreWebView2, page, server == null ? null : server.DataFolder);
+            if (IsDisposed || page != view.Source) return;
+            await player.OpenWork(source);
+            source = null;
+            if (!IsDisposed) ShowPlayer();
+        } catch (Exception ex) {
+            if (!IsDisposed) MessageBox.Show(this, ex.Message, "작업 열기");
+        } finally {
+            if (source != null) source.Dispose();
+            if (!IsDisposed) { openPlayer.Text = "플레이어로 열기"; openPlayer.Enabled = true; }
+        }
+    }
+
+    protected override bool ProcessCmdKey(ref Message msg, Keys key)
+    {
+        if (player.Visible && player.Shortcut(key)) return true;
+        return base.ProcessCmdKey(ref msg, key);
     }
 
     async void Start(object sender, EventArgs e)
     {
+        started = true;
         try {
             if (server != null) {
                 await server.Start();
@@ -190,8 +253,29 @@ internal sealed class FrameReview : Form
         }
     }
 
+    protected override async void OnFormClosing(FormClosingEventArgs e)
+    {
+        base.OnFormClosing(e);
+        if (e.Cancel || stopped || e.CloseReason == CloseReason.FormOwnerClosing) return;
+        // libmpv tears down its child windows on a decoder thread. Keep the
+        // Windows message loop running while those windows notify their parent.
+        e.Cancel = true;
+        if (closing) return;
+        closing = true;
+        Enabled = false;
+        await System.Threading.Tasks.Task.Yield();
+        foreach (Form window in OwnedForms) {
+            var child = window as FrameReview;
+            if (child != null && !child.IsDisposed) await child.player.Shutdown();
+        }
+        await player.Shutdown();
+        stopped = true;
+        if (!IsDisposed) Close();
+    }
+
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
+        player.Dispose();
         view.Dispose();
         if (server != null) server.Dispose();
         base.OnFormClosed(e);

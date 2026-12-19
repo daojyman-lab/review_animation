@@ -489,7 +489,7 @@ input[type="checkbox"] { accent-color: var(--accent-2); width: 15px; height: 15p
 .ref-card { flex: none; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; background: var(--panel); }
 .ref-card-head { display: flex; align-items: center; gap: 6px; padding: 6px 8px 6px 10px; font-size: 12px; font-weight: 600; border-bottom: 1px solid var(--line); }
 .ref-card-title { display: flex; flex: 1; min-width: 0; align-items: center; gap: 6px; }
-.ref-card-title .drag-grip { font-size: 11px; color: var(--text-2); }
+.ref-card-title .drag-grip { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; color: var(--text-2); }
 .ref-card-title:hover .drag-grip { color: var(--accent); }
 .ref-card-head span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
 .ref-card-body { position: relative; background: #000; }
@@ -519,6 +519,9 @@ input[type="checkbox"] { accent-color: var(--accent-2); width: 15px; height: 15p
 .ref-card[data-dragging] { opacity: .4; }
 .ref-list-item[draggable="true"], .ref-card [draggable="true"] { cursor: grab; user-select: none; }
 .drag-grip { color: var(--muted); font-size: 13px; line-height: 1; flex: none !important; cursor: grab; user-select: none; }
+.ref-list-item .drag-grip { display: grid; place-items: center; width: 26px; height: 34px; border-radius: 6px; padding: 0; color: #aabbff; background: var(--accent-soft); border: 1px solid #8097ff35; }
+.ref-list-item .drag-grip:hover { color: white; border-color: var(--accent); }
+.ref-list-item .drag-grip:active { cursor: grabbing; }
 .ref-editor { display: grid; gap: 8px; margin: 2px 8px 10px 8px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
 .ref-editor label { display: grid; gap: 4px; font-size: 11.5px; color: var(--muted); }
 .ref-icon img { width: 100%; height: 100%; object-fit: cover; }
