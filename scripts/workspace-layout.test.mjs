@@ -1,9 +1,40 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { arrange, defaults, initialTree, movePanel, readWorkspace, resize, tabOrder, tabs } from '../components/review/workspace-layout.ts';
+import { addSlot, arrange, defaults, initialTree, movePanel, readWorkspace, removeSlot, resize, tabOrder, tabs } from '../components/review/workspace-layout.ts';
 
 const start = initialTree(false, 1600, 960);
 const split = movePanel(start, ['refs'], 'refs', 'bottom');
+
+test('independent viewers stack beside the stage, survive moving, and close without removing tabs', () => {
+  const one = addSlot(start, 'slot-1', 1540, 780, 'open', false);
+  const two = addSlot(one, 'slot-2', 1540, 780, 'open', false);
+  const { boxes, slots } = arrange(two, 1540, 780, 'open');
+  assert.equal(slots.length, 2);
+  assert.ok(boxes['slot-2'].top > boxes['slot-1'].top);
+  assert.ok(boxes['slot-1'].left > boxes.stage.left);
+  const moved = movePanel(two, 'slot-2', 'feedback', 'bottom');
+  const left = movePanel(two, 'slot-2', 'stage', 'left');
+  assert.deepEqual(arrange(left, 1540, 780, 'open').slots.map(s => s.id), ['slot-1', 'slot-2']);
+  assert.equal(movePanel(moved, ['refs'], 'slot-1', 'merge'), moved);
+  assert.equal(movePanel(moved, 'slot-1', 'refs', 'merge'), moved);
+  assert.deepEqual(readWorkspace(JSON.stringify({ ...defaults, tree: moved })).tree, moved);
+  assert.deepEqual(tabOrder(moved), tabs);
+  assert.deepEqual(removeSlot(removeSlot(moved, 'slot-1'), 'slot-2'), start);
+});
+
+test('portrait viewers form a row and reject duplicates and unavailable space', () => {
+  const base = initialTree(true, 840, 1350);
+  const one = addSlot(base, 'slot-1', 840, 1350, 'open', true);
+  const two = addSlot(one, 'slot-2', 840, 1350, 'open', true);
+  const { boxes } = arrange(two, 840, 1350, 'open');
+  assert.ok(boxes['slot-2'].left > boxes['slot-1'].left);
+  assert.ok(boxes['slot-1'].top > boxes.stage.top);
+  assert.equal(addSlot(one, 'slot-1', 840, 1350, 'open', true), null);
+  assert.equal(addSlot(base, 'slot-1', 375, 500, 'closed', true), null);
+  const saved = JSON.stringify({ ...defaults, tree: two });
+  assert.equal(readWorkspace(saved.replace('slot-2', 'slot-1')), defaults);
+  assert.equal(readWorkspace(saved.replace('slot-2', 'slot-other')), defaults);
+});
 
 test('split an active tab from its own stack, merge, then reorder', () => {
   const { boxes, groups } = arrange(split, 1600, 960, 'closed');

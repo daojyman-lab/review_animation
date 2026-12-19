@@ -108,7 +108,7 @@ export function syncedRefFrame(sync: Pick<RefSync, 'frame' | 'base'>, first: num
  * Uploaded reference clip: muted, loops the chosen range, slow-motion speeds and frame-by-frame stepping.
  * With `sync` it stops running on its own and follows the main playhead frame by frame instead.
  */
-export function VideoLoop({ src, start, end, sync = null, onDuration, background = false, dragHandle, solo }: ClipOptions & { src: string; background?: boolean; dragHandle?: DragHandle; solo?: boolean }) {
+export function VideoLoop({ src, start, end, sync = null, onDuration, background = false, dragHandle, solo, autoFocus = solo }: ClipOptions & { src: string; background?: boolean; dragHandle?: DragHandle; solo?: boolean; autoFocus?: boolean }) {
   const video = useRef<HTMLVideoElement>(null);
   const [rate, setRate] = useState(1);
   const [paused, setPaused] = useState(false);
@@ -119,8 +119,8 @@ export function VideoLoop({ src, start, end, sync = null, onDuration, background
   const [ratio, setRatio] = useState<number>();
   const synced = !!sync;
   useEffect(() => {
-    if (solo) video.current?.closest<HTMLElement>('.ref-video')?.focus({ preventScroll: true });
-  }, [solo]);
+    if (autoFocus) video.current?.closest<HTMLElement>('.ref-video')?.focus({ preventScroll: true });
+  }, [autoFocus]);
   // A split comparison should not also auto-play every clip in the dock.
   useEffect(() => {
     if (background) video.current?.pause();
@@ -250,18 +250,18 @@ export function VideoLoop({ src, start, end, sync = null, onDuration, background
 }
 
 /** A reference filling a comparison pane or the standalone viewer. */
-export function RefPane({ item, token, label, sync, style, onDuration, solo }: {
+export function RefPane({ item, token, label, sync, style, onDuration, solo, autoFocus }: {
   item: Reference; token: string | null; label: ReactNode; sync: RefSync | null; style?: CSSProperties;
-  solo?: boolean;
+  solo?: boolean; autoFocus?: boolean;
   onDuration: (id: string, seconds: number) => void;
 }) {
   const metadata = (seconds: number) => onDuration(item.id, seconds);
   return <div className="viewport ref-pane" style={style}>
-    <div className="viewport-label">{label}</div>
+    {label && <div className="viewport-label">{label}</div>}
     <div className="ref-pane-body">
       {item.kind === 'youtube' && <ZoomSurface key={item.id} interactive><YouTubeLoop videoId={item.url} start={item.start} end={item.end} sync={sync} onDuration={metadata} /></ZoomSurface>}
       {item.kind === 'image' && <ZoomSurface key={item.id}><img src={withShare(item.url, token)} alt={item.title} draggable={false} /></ZoomSurface>}
-      {item.kind === 'video' && <VideoLoop key={item.id} src={withShare(item.url, token)} start={item.start} end={item.end} sync={sync} onDuration={metadata} solo={solo} />}
+      {item.kind === 'video' && <VideoLoop key={item.id} src={withShare(item.url, token)} start={item.start} end={item.end} sync={sync} onDuration={metadata} solo={solo} autoFocus={autoFocus} />}
       {item.kind === 'link' && (item.embeddable
         ? <iframe src={item.url} title={item.title} sandbox="allow-scripts allow-same-origin allow-popups" />
         : <div className="empty"><span>이 페이지는 다른 사이트 안에 표시하는 것을 막고 있습니다.</span>
@@ -281,7 +281,7 @@ export function moveId(order: string[], dragged: string, target: string, after: 
   return rest;
 }
 
-const REFERENCE_DRAG = 'application/x-frame-review-reference';
+export const REFERENCE_DRAG = 'application/x-frame-review-reference';
 const canViewSolo = (item: Reference, panes: number) => panes === 1 && (item.kind === 'video' || item.kind === 'youtube');
 
 function DragGrip() {

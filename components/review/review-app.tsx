@@ -9,6 +9,7 @@ import * as I from '../icons';
 import { usePlayer } from './frame-player';
 import { Timeline, type Marker } from './timeline';
 import { useWorkspace } from './use-workspace';
+import { ReferenceSlot, useSlotChoices } from './reference-slot';
 import type { Tab } from './workspace-layout';
 import { Viewport } from './viewport';
 import { alignedFrame, fitRange, limitFrame, referenceBounds, type CompareCuts, type CompareTrack, type FrameRange } from './compare-ranges';
@@ -1063,6 +1064,8 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
   const dockState = !showDock || (!dockRefs.length && !poseFrames.length) ? 'closed' : dockOpen ? 'open' : 'rail';
   const workspace = useWorkspace(panelPosition, dockState, sideCollapsed || (compact && expanded), setTab);
   const { editing: customizing, geometry, settings } = workspace;
+  const slots = geometry?.slots ?? [];
+  const { choices, choose } = useSlotChoices(`${data?.preferenceScope}:${workId}:${panelPosition}`, slots);
   const groups = geometry?.groups ?? [{ tabs: workspace.order, box: undefined }];
   const activeGroups = groups.map(group => ({
     ...group, active: recent.find(id => group.tabs.includes(id)) ?? group.tabs[0],
@@ -1275,6 +1278,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
       {customizing && <div className="workspace-guide">
         <span>탭이나 점 6개를 끌어 <b>가장자리에서 분할</b>하거나 <b>가운데에서 합치세요.</b></span>
         <span className="spacer" />
+        <button type="button" className="btn sm slot-add" onClick={workspace.createSlot} title="독립 레퍼런스 패널 추가"><I.Plus size={14} />빈 패널</button>
         <button type="button" className="btn sm" onClick={workspace.reset}>기본 배치 복원</button>
         <button type="button" className="btn sm primary" onClick={() => customize(false)}><I.Check size={14} />완료</button>
       </div>}
@@ -1406,7 +1410,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
             <button className="btn sm icon" title="다음 포즈 프레임" aria-label="다음 포즈 프레임" disabled={frame >= poseFrames.at(-1)!}
               onClick={() => goToPose(poseFrames.find(f => f > frame)!)}><I.ChevronRight size={13} /></button>
           </div>}
-          {dockRefs.map((item) => <RefCard key={item.id} item={item} token={shareToken} background={split || !!monitor || !!viewerRef} onClose={() => toggleRef(item.id)}
+          {dockRefs.map((item) => <RefCard key={item.id} item={item} token={shareToken} background={split || !!monitor || !!viewerRef || slots.some(slot => choices[slot.id] === item.id)} onClose={() => toggleRef(item.id)}
             dragHandle={dockDrag.handle(item.id)} dropTarget={perms.member ? dockDrag.target(item.id) : undefined}
             scopeLabel={`${item.versionId ? `V${data.versions.find((v) => v.id === item.versionId)?.number ?? '?'}` : '공통'} · ` + (item.frame != null ? `${item.frame}f 포즈` : item.motionId ? `구간 · ${segments.find((s) => s.motionId === item.motionId || s.mergedFrom.includes(item.motionId!))?.name ?? '이전 구간'}` : '작업 전체')} />)}
         </div> : <button className={`ref-dock-rail${geometry?.boxes.dock?.height === 34 ? ' horizontal' : ''}`} style={geometry?.boxes.dock} onClick={() => setDockOpen(true)} title="레퍼런스 패널 펼치기" aria-label="레퍼런스 패널 펼치기">
@@ -1456,6 +1460,10 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
             </aside>
           </Activity>;
         })}
+        {slots.map(({ id, box }, index) => <ReferenceSlot key={id} id={id} box={box} number={index + 1}
+          handle={workspace.grip(id, `레퍼런스 패널 ${index + 1} 이동`)} references={references} versions={data.versions}
+          selected={choices[id]} token={shareToken} dragged={draggedRef} onDuration={reportDuration}
+          onSelect={value => choose(id, value)} onClose={() => { choose(id, ''); workspace.closeSlot(id); }} />)}
         {workspace.guides}
       </div>
     </div>

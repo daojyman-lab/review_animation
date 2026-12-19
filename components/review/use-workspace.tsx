@@ -3,11 +3,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { useToast } from '../ui';
 import { readLocal, writeLocal } from './reference-preferences';
-import { arrange, defaults, initialTree, movePanel, readWorkspace, resize, tabOrder, tabs,
-  type Area, type Box, type Divider, type DockState, type Drop, type Tab, type Workspace } from './workspace-layout';
+import { addSlot, arrange, defaults, initialTree, isSlot, movePanel, readWorkspace, removeSlot, resize, tabOrder, tabs,
+  type Area, type Box, type Divider, type DockState, type Drop, type Panel, type Slot, type Tab, type Workspace } from './workspace-layout';
 
 type Bar = 'sketch' | 'view' | 'both';
-type Panel = Tab[] | 'dock';
 type Preview = { box: Box; label: string; invalid?: boolean };
 const labels = { left: '왼쪽 분할', right: '오른쪽 분할', top: '위로 분할', bottom: '아래로 분할',
   merge: '탭으로 합치기', before: '앞에 넣기', after: '뒤에 넣기' };
@@ -16,13 +15,13 @@ function destination(x: number, y: number, source: Panel) {
   const el = document.elementFromPoint(x, y);
   const panel = el?.closest<HTMLElement>('[data-panel]');
   if (!panel) return null;
-  const tab = el?.closest<HTMLElement>('[data-panel-tab]');
+  const tab = Array.isArray(source) ? el?.closest<HTMLElement>('[data-panel-tab]') : null;
   const target = (tab?.dataset.panelTab || panel.dataset.panel) as Area;
   const rect = (tab ?? panel).getBoundingClientRect();
   const dx = (x - rect.left) / rect.width, dy = (y - rect.top) / rect.height;
   let zone: Drop;
   if (tab) zone = dx < .5 ? 'before' : 'after';
-  else if (target !== 'stage' && target !== 'dock' && source !== 'dock' &&
+  else if (target !== 'stage' && target !== 'dock' && !isSlot(target) && Array.isArray(source) &&
     Math.max(Math.abs(dx - .5), Math.abs(dy - .5)) < .23) zone = 'merge';
   else if (Math.abs(dx - .5) > Math.abs(dy - .5)) zone = dx < .5 ? 'left' : 'right';
   else zone = dy < .5 ? 'top' : 'bottom';
@@ -77,6 +76,14 @@ export function useWorkspace(profile: string, dock: DockState, hidden: boolean, 
     cancel.current?.();
     edit(value);
   }
+  function createSlot() {
+    const next = addSlot(tree, `slot-${Date.now()}`, size.width, size.height, dock, profile !== 'right');
+    if (next) commit({ ...settings, tree: next });
+    else toast('빈 패널을 넣을 공간이 부족합니다. 창을 키우거나 기존 패널을 합쳐 주세요.');
+  }
+  function closeSlot(id: Slot) {
+    commit({ ...settings, tree: removeSlot(tree, id) });
+  }
 
   // Capture pointer movement across video, canvas and panel boundaries. Defer
   // changes until release, so a cancelled drag never detaches a tab or a video.
@@ -117,7 +124,7 @@ export function useWorkspace(profile: string, dock: DockState, hidden: boolean, 
       const moved = movePanel(tree, source, target, zone);
       if (moved === tree) { showPreview(null); return; }
       const result = arrange(moved, size.width, size.height, dock);
-      const first = source === 'dock' ? source : source[0];
+      const first = Array.isArray(source) ? source[0] : source;
       const box = result?.boxes[first] ?? { left: 5, top: 5, width: size.width - 10, height: 48 };
       if (result) next = { ...settings, tree: moved };
       if (zone === 'before' || zone === 'after') {
@@ -186,6 +193,6 @@ export function useWorkspace(profile: string, dock: DockState, hidden: boolean, 
       {preview.label && <strong>{preview.label}</strong>}
     </div>}
   </>;
-  return { editing, toggle, bodyRef, geometry, order, settings, grip, begin, guides, dragged,
+  return { editing, toggle, bodyRef, geometry, order, settings, grip, begin, guides, dragged, createSlot, closeSlot,
     reset: () => { commit(defaults); toast('기본 배치로 복원했습니다.'); } };
 }

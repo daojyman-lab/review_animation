@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { setTimeout as delay } from 'node:timers/promises';
 import sharp from 'sharp';
 
 if (process.platform !== 'win32' || process.arch !== 'x64') throw Error('Windows x64 및 x64 Node.js가 필요합니다.');
@@ -10,11 +11,15 @@ process.chdir(root);
 const site = 'tools/desktop/site';
 const release = 'tools/desktop/release';
 const output = path.join(release, 'FrameReview');
-function checkClosed() {
+function isRunning() {
   const running = execFileSync('tasklist.exe', ['/FI', 'IMAGENAME eq FrameReview.exe', '/NH']).toString();
-  if (/FrameReview\.exe/i.test(running)) throw Error('프레임 리뷰 창을 모두 닫은 후 다시 실행하세요.');
+  return /FrameReview\.exe/i.test(running);
 }
-checkClosed();
+function checkClosed() {
+  if (isRunning()) throw Error('프레임 리뷰 창을 모두 닫은 후 다시 실행하세요.');
+}
+const waitForClose = process.argv.includes('--wait-for-close');
+if (!waitForClose) checkClosed();
 const run = (exe, args) => execFileSync(exe, args, { stdio: 'inherit', env: {
   ...process.env, FR_DESKTOP_ROOT: root, NEXT_PUBLIC_FR_DESKTOP: '1', NEXT_TELEMETRY_DISABLED: '1',
   SYNC_DISABLED: '1', DATA_DIR: path.resolve('tools/desktop/build-data'),
@@ -65,6 +70,16 @@ icon.writeUInt32LE(icon.length, 18);
 writeFileSync('tools/desktop/app.ico', Buffer.concat([icon, png]));
 run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'RemoteSigned', '-File', 'desktop/package.ps1', process.version]);
 
+if (waitForClose && isRunning()) {
+  // Only the staged release was built. Never install another build over a newer update.
+  const marker = path.join(release, 'waiting-' + process.pid);
+  writeFileSync(marker, '');
+  console.log('설치 준비 완료. 프레임 리뷰 창을 닫으면 업데이트합니다.');
+  while (isRunning()) {
+    await delay(2000);
+    if (!existsSync(marker)) throw Error('다른 빌드가 시작되어 이전 업데이트 대기를 종료합니다.');
+  }
+}
 checkClosed();
 const previous = 'tools/desktop/previous';
 rmSync(previous, { recursive: true, force: true });

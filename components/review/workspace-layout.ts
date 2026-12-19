@@ -1,7 +1,9 @@
 export const tabs = ['feedback', 'segments', 'paths', 'refs'] as const;
 export type Tab = typeof tabs[number];
-export type Area = 'stage' | 'dock' | Tab;
-export type Leaf = 'stage' | 'dock' | Tab[];
+export type Slot = `slot-${number}`;
+export type Panel = 'dock' | Slot | Tab[];
+export type Area = 'stage' | 'dock' | Slot | Tab;
+export type Leaf = 'stage' | Panel;
 export type Edge = 'left' | 'right' | 'top' | 'bottom';
 export type Drop = Edge | 'merge' | 'before' | 'after';
 export type Split = { axis: 'x' | 'y'; ratio: number; first: Tree; second: Tree };
@@ -32,16 +34,33 @@ export function tabOrder(node: Tree): Tab[] {
   return Array.isArray(node) ? node : [];
 }
 
+export function isSlot(value: unknown): value is Slot {
+  return typeof value === 'string' && /^slot-\d+$/.test(value);
+}
+
+export function removeSlot(tree: Tree, id: Slot): Tree {
+  if (!isSplit(tree)) return tree;
+  if (tree.first === id) return tree.second;
+  if (tree.second === id) return tree.first;
+  return { ...tree, first: removeSlot(tree.first, id), second: removeSlot(tree.second, id) };
+}
+
 export function readWorkspace(text: string | null): Workspace {
   if (!text) return defaults;
   try {
     const value = JSON.parse(text);
     const keys = new Set<string>(['stage', 'dock', ...tabs]);
+    const slots = new Set<Slot>();
     function valid(node: Tree, depth = 0): boolean {
-      if (!node || depth > 5) return false;
+      if (!node || depth > 32) return false;
       if (isSplit(node)) return (node.axis === 'x' || node.axis === 'y') && Number.isFinite(node.ratio) &&
         node.ratio > 0 && node.ratio < 1 && valid(node.first, depth + 1) && valid(node.second, depth + 1);
       if (Array.isArray(node)) return node.length > 0 && node.every(t => tabs.includes(t) && keys.delete(t));
+      if (isSlot(node)) {
+        if (slots.has(node)) return false;
+        slots.add(node);
+        return true;
+      }
       return (node === 'stage' || node === 'dock') && keys.delete(node);
     }
     if (typeof value.sketchBottom !== 'boolean' || typeof value.viewBottom !== 'boolean' ||
@@ -58,10 +77,10 @@ export function resize(node: Tree, split: Split, ratio: number): Tree {
 
 // Move a complete stack, an individual tab, or the pinned reference previews.
 // Identify the destination before pruning: a tab can split off its own stack.
-export function movePanel(tree: Tree, source: Tab[] | 'dock', target: Area, zone: Drop): Tree {
-  const moving = new Set<Area>(source === 'dock' ? [source] : source);
+export function movePanel(tree: Tree, source: Panel, target: Area, zone: Drop): Tree {
+  const moving = new Set<Area>(Array.isArray(source) ? source : [source]);
   const join = zone === 'merge' || zone === 'before' || zone === 'after';
-  if (join && (target === 'stage' || target === 'dock' || source === 'dock' || moving.has(target))) return tree;
+  if (join && (target === 'stage' || target === 'dock' || isSlot(target) || !Array.isArray(source) || moving.has(target))) return tree;
   let placed = false;
   function visit(node: Tree): Tree | null {
     if (isSplit(node)) {
@@ -88,11 +107,13 @@ export function movePanel(tree: Tree, source: Tab[] | 'dock', target: Area, zone
 }
 
 export function arrange(tree: Tree, width: number, height: number, dock: DockState) {
+  const slots: { id: Slot; box: Box }[] = [];
   const groups: { tabs: Tab[]; box: Box }[] = [];
   const dividers: Divider[] = [];
   const boxes: Partial<Record<Area, Box>> = {};
   function measure(node: Tree, parent: 'x' | 'y' = 'x'): { w: number; h: number; fixed?: boolean } {
     if (node === 'stage') return { w: 300, h: 238 };
+    if (isSlot(node)) return { w: 220, h: 176 };
     if (node === 'dock') {
       if (dock === 'closed') return { w: 0, h: 0 };
       if (dock === 'rail') return { w: parent === 'x' ? 32 : 120, h: parent === 'x' ? 90 : 34, fixed: true };
@@ -109,7 +130,10 @@ export function arrange(tree: Tree, width: number, height: number, dock: DockSta
       if (Array.isArray(node)) {
         groups.push({ tabs: node, box });
         node.forEach(t => { boxes[t] = box; });
-      } else boxes[node] = box;
+      } else {
+        boxes[node] = box;
+        if (isSlot(node)) slots.push({ id: node, box });
+      }
       return;
     }
     const a = measure(node.first, node.axis), b = measure(node.second, node.axis);
@@ -128,5 +152,36 @@ export function arrange(tree: Tree, width: number, height: number, dock: DockSta
   const min = measure(tree);
   if (min.w > width || min.h > height) return null;
   place(tree, { left: 0, top: 0, width, height });
-  return { boxes, groups, dividers };
+  // Keep viewer numbers and DOM order stable when a panel crosses another one.
+  slots.sort((a, b) => Number(a.id.slice(5)) - Number(b.id.slice(5)));
+  return { boxes, groups, slots, dividers };
+}
+
+// Prefer a column of viewers beside the video, or a row below it in portrait.
+// Split the largest existing viewer first so adding a panel keeps the stage usable.
+export function addSlot(tree: Tree, id: Slot, width: number, height: number, dock: DockState, vertical: boolean) {
+  const layout = arrange(tree, width, height, dock);
+  if (!layout || layout.boxes[id]) return null;
+  const targets: Area[] = layout.slots
+    .sort((a, b) => b.box.width * b.box.height - a.box.width * a.box.height)
+    .map(slot => slot.id);
+  targets.push('stage', ...layout.groups.map(group => group.tabs[0]));
+  if (dock === 'open') targets.push('dock');
+  for (const target of targets) {
+    const box = layout.boxes[target]!;
+    const horizontal = target === 'stage' ? !vertical : box.width > box.height * 1.25;
+    const edges: Edge[] = horizontal ? ['right', 'bottom'] : ['bottom', 'right'];
+    for (const edge of edges) {
+      let next = movePanel(tree, id, target, edge);
+      // In the default portrait stack, make room for the first viewer by
+      // borrowing height from the lower panels as well as the work video.
+      if (vertical && !layout.slots.length && target === 'stage' && edge === 'bottom' &&
+          isSplit(tree) && tree.axis === 'y' && tree.first === 'stage' && isSplit(next)) {
+        const ratio = Math.min(.68, tree.ratio + 260 / height);
+        if (ratio > tree.ratio) next = { ...next, ratio };
+      }
+      if (arrange(next, width, height, dock)) return next;
+    }
+  }
+  return null;
 }
