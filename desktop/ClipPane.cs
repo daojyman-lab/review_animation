@@ -172,7 +172,7 @@ internal sealed class ClipPane : Panel
         paused = true;
         play.Text = "▶";
         name.Text = reference ? "B    레퍼런스" : "A    작업 영상";
-        empty.Text = reference ? "여기에 레퍼런스 영상이나 이미지를 놓으세요" : "영상을 끌어 놓거나 Ctrl + O로 열기\r\n\r\n기존 작업과 피드백은 상단의 내 PC 작업에서 열 수 있습니다.";
+        empty.Text = reference ? "여기에 레퍼런스 영상이나 이미지를 놓으세요" : "영상을 끌어 놓거나 Ctrl + O로 열기\r\n\r\n프로젝트와 피드백은 왼쪽 위 작업 화면에서 열 수 있습니다.";
         empty.Visible = true;
         seek.Frame = seek.Last = Offset = 0;
         seek.Start = seek.End = -1;

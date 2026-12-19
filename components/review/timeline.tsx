@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { memo, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { SEGMENT_COLORS, type Segment } from '@/lib/types';
 import { frameLabel } from './feedback-range';
 import { dragSegment, rangeLabel } from './logic';
@@ -27,6 +27,24 @@ type Props = {
 };
 
 const LABEL_STEPS = [1, 2, 5, 10, 15, 30, 60, 90, 150, 300, 600];
+
+// The scale changes with the duration or pane width, never with the playhead.
+const Ruler = memo(function Ruler({ count, labelStep }: { count: number; labelStep: number }) {
+  const minorStep = count <= 160 ? 1 : Math.max(1, labelStep / 5);
+  const ticks: number[] = [];
+  for (let value = 0; value <= count; value += minorStep) ticks.push(value);
+  return <>
+    {ticks.map(value => <span key={value} className={`tick${value % labelStep === 0 ? ' major' : ''}`} style={{ left: `${value / count * 100}%` }} />)}
+    {ticks.filter(value => value % labelStep === 0 && value < count).map(value =>
+      <span key={`l${value}`} className="tick-label" style={{ left: `${value / count * 100}%` }}>{value}</span>)}
+  </>;
+});
+
+const Cells = memo(function Cells({ count }: { count: number }) {
+  if (count > 240) return null;
+  return Array.from({ length: count }, (_, index) =>
+    <span key={index} className="cell" style={{ left: `${index / count * 100}%`, width: `${100 / count}%` }} />);
+});
 
 // Capture on a stable row. A resize handle can disappear if it reaches the next segment.
 function trackPointer(target: HTMLDivElement, id: number, update: (event: PointerEvent) => void) {
@@ -59,7 +77,6 @@ export function Timeline({ disabled, frameCount, frame, onSeek, segments, select
     return () => observer.disconnect();
   }, []);
   const labelStep = LABEL_STEPS.find((step) => count / step <= labelCount) ?? 600;
-  const minorStep = count <= 160 ? 1 : Math.max(1, labelStep / 5);
 
   function scrub(event: ReactPointerEvent<HTMLDivElement>) {
     if (event.button !== 0 || !event.isPrimary) return;
@@ -98,16 +115,12 @@ export function Timeline({ disabled, frameCount, frame, onSeek, segments, select
     });
   }
 
-  const ticks: number[] = [];
-  for (let value = 0; value <= count; value += minorStep) ticks.push(value);
-
   return <div className="timeline" inert={disabled}>
     <div className="tl-row">
       <div className="tl-label" />
       <div className="tl-lane" ref={lane}>
         <div className="tl-ruler" onPointerDown={scrub}>
-          {ticks.map((value) => <span key={value} className={`tick${value % labelStep === 0 ? ' major' : ''}`} style={{ left: pct(value) }} />)}
-          {ticks.filter((value) => value % labelStep === 0 && value < count).map((value) => <span key={`l${value}`} className="tick-label" style={{ left: pct(value) }}>{value}</span>)}
+          <Ruler count={count} labelStep={labelStep} />
           {range && <span className="range" style={{ left: pct(range.start), width: pct(range.end - range.start + 1) }} />}
         </div>
         <div className="playhead" style={{ left: `calc(${pct(frame)} + ${50 / count}%)` }} />
@@ -117,7 +130,7 @@ export function Timeline({ disabled, frameCount, frame, onSeek, segments, select
       <div className="tl-label">프레임</div>
       <div className="tl-lane">
         <div className="tl-frames" onPointerDown={scrub} title={onFeedbackRange ? 'Shift+드래그로 피드백 범위 선택' : undefined}>
-          {count <= 240 && Array.from({ length: count }, (_, index) => <span key={index} className="cell" style={{ left: pct(index), width: pct(1) }} />)}
+          <Cells count={count} />
           {markers.map((marker) => marker.endFrame != null && <span key={'range-' + marker.id} className={`feedback-band${marker.done ? ' done' : ''}`}
             style={{ left: pct(marker.frame), width: pct(marker.endFrame - marker.frame + 1) }} />)}
           {feedbackRange && <span className="feedback-band draft" style={{ left: pct(feedbackRange.start), width: pct(feedbackRange.end - feedbackRange.start + 1) }} />}

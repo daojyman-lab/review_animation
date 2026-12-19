@@ -1232,7 +1232,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
     </div>;
   }
 
-  return <div ref={review} data-work={workId} data-version={version?.id} data-view={view?.id} data-frame={frame}
+  return <div ref={review}
     className={`review${portrait ? ' portrait' : ''}${expanded && compact ? ' expanded' : ''}`} onClick={() => menu && setMenu(null)}>
     {header}
     {toolbar}
@@ -1253,7 +1253,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
               label={hud ? <>{!compact && <><span className="tag">V{version.number}</span>{mainCamera}</>}{mainCut ? <span className="tag">A · {mainCut.start}–{mainCut.end}f</span> : selectedSegment && <span className="tag">{selectedSegment.name}</span>}</> : null}
               readout={hud && split ? `${frame}f` : null} date={hud ? <WorkDate version={version} canEdit={perms.canUpload} onSave={saveWorkDate} /> : null}
               drawing={drawing && !outOfRange} shownStrokes={shownStrokes} shownImages={shownImages} color={color} brush={brush} opacity={opacity} tool={tool}
-              onStroke={ink.add} paintOverlay={paintMain} onPick={pathEdit ? pickPoint : undefined}
+              onStroke={ink.add} paintOverlay={pathLayers.length ? paintMain : undefined} onPick={pathEdit ? pickPoint : undefined}
               onDraft={(stroke) => { draft.current = stroke; shareInk(); }}>
               {pathEdit && <div className="stage-hint"><I.Pen size={12} />{pathLayers.find((layer) => layer.id === pathEdit.id)?.name} · 클릭해서 {frame}f 위치 찍기 <span className="kbd">Del</span> 지우기</div>}
               {live.joined && <div className="live-pill">
@@ -1276,7 +1276,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
                 <span className="tag pane-ref-title" title={viewerRef.title}>{viewerRef.title}</span>
               </>} />}
             {compareView && compareVersion && <Viewport style={{ gridArea: 'b' }} src={mediaUrl(compareView.id)} videoRef={side.ref} scrubRef={side.scrubRef} onLoaded={() => side.player.seek(mapToCompare(main.player.frame))}
-              width={compareView.width} height={compareView.height} outOfRange={compareOut} readout={hud ? `${side.player.frame}f` : null} date={hud ? <WorkDate version={compareVersion} canEdit={perms.canUpload} onSave={saveWorkDate} /> : null} shownStrokes={ink.strokes(compareView.id, side.player.frame)} paintOverlay={paintSide}
+              width={compareView.width} height={compareView.height} outOfRange={compareOut} readout={hud ? `${side.player.frame}f` : null} date={hud ? <WorkDate version={compareVersion} canEdit={perms.canUpload} onSave={saveWorkDate} /> : null} shownStrokes={ink.strokes(compareView.id, side.player.frame)} paintOverlay={comparePathLayers.length ? paintSide : undefined}
               label={<>
                 <PaneVersionSelect versions={data.versions} value={compare!} onChange={(sel) => { userMove(); setCompare(sel); }} />
                 <CameraPicker views={compareVersion.views} view={compareView} token={shareToken}
@@ -1385,7 +1385,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
             </button>}
           </div>
           <div id="review-side-content" className="side-content" hidden={sideCollapsed}>
-          {tab === 'feedback' && <FeedbackPanel data={data} version={{ ...version, segments }} frame={frame} list={feedbackList} onFilter={setFeedbackFilters} activeId={activeId} onOpen={openFeedback}
+          {tab === 'feedback' && <FeedbackPanel data={data} version={reviewVersions.find(v => v.id === version.id) ?? version} frame={frame} list={feedbackList} onFilter={setFeedbackFilters} activeId={activeId} onOpen={openFeedback}
             follow={follow} onFollowChange={setFollow} followIds={followIds} playing={playing}
             rangeText={rangeText} setRangeText={setRangeText} bounds={rangeBounds} range={commentRange} drawing={drawing}
             onToggleDraw={() => { if (drawing) setDrawing(false); else chooseTool(tool); }} onSubmit={submitFeedback} onToggleDone={toggleDone} onEdit={editFeedback} onDelete={deleteFeedback} onReassign={reassign} composerRef={composerRef} canReassign={perms.canUpload && !editSegments} />}

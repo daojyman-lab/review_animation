@@ -18,7 +18,7 @@ export class FramePlayer {
   frame = 0;
   playing = false;
   listeners = new Set<() => void>();
-  /** Small copies of every frame, so scrubbing shows a frame instantly while the real seek catches up. */
+  /** Preview frames for scrubbing while an exact seek finishes. */
   readonly cache = new FrameCache();
   private scrubCanvas: HTMLCanvasElement | null = null;
   private pendingTime: number | null = null;
@@ -42,7 +42,7 @@ export class FramePlayer {
       this.video.removeEventListener('seeked', this.handleSeeked);
       this.video.removeEventListener('loadeddata', this.handleLoaded);
     }
-    if (!video) this.cache.clear();
+    this.cache.clear();
     this.video = video;
     this.pendingTime = null;
     this.hideScrub();
@@ -64,7 +64,10 @@ export class FramePlayer {
 
   private handleLoaded = () => {
     const video = this.video;
-    if (video?.currentSrc) this.cache.prefetch(video.currentSrc, this.frameCount, video.videoWidth, video.videoHeight, () => this.playing);
+    if (video?.currentSrc) {
+      this.cache.prefetch(video.currentSrc, this.frameCount, video.videoWidth, video.videoHeight, () => this.playing);
+      if (!video.seeking) this.cache.capture(video, this.frameFor(video.currentTime) - this.offset);
+    }
   };
 
   /** A seek finished: jump straight to the newest requested frame, or reveal the real video. */
@@ -76,7 +79,10 @@ export class FramePlayer {
       this.pendingTime = null;
       return;
     }
-    if (!this.playing) this.hideScrub();
+    if (!this.playing) {
+      this.hideScrub();
+      this.cache.capture(video, this.frameFor(video.currentTime) - this.offset);
+    }
   };
 
   private requestTime(seconds: number) {
@@ -154,6 +160,7 @@ export class FramePlayer {
     this.hideScrub();
     this.playing = true;
     video.playbackRate = this.rate;
+    this.updateLoop(video);
     void video.play().catch(() => { this.playing = false; this.emit(); });
     this.startLoop();
     this.emit();
@@ -201,6 +208,15 @@ export class FramePlayer {
     this.emit();
   }
 
+  // Let the media pipeline loop full clips. Trimmed ranges and synchronized
+  // comparisons still need the review timeline to own the restart.
+  private updateLoop(video: HTMLVideoElement) {
+    const { start, end } = this.playbackRange();
+    const native = this.loop && start === this.first && end === this.last &&
+      Math.abs(video.duration * FPS - this.frameCount) < 0.51;
+    if (video.loop !== native) video.loop = native;
+  }
+
   private onFrame(seconds: number) {
     if (!this.playing) return;
     const current = this.frameFor(seconds);
@@ -223,7 +239,11 @@ export class FramePlayer {
     if ('requestVideoFrameCallback' in video) {
       const tick = (_now: number, metadata: VideoFrameCallbackMetadata) => {
         this.onFrame(metadata.mediaTime);
-        if (this.playing) this.callback = video.requestVideoFrameCallback(tick);
+        if (this.playing && this.video === video) {
+          this.updateLoop(video);
+          this.callback = video.requestVideoFrameCallback(tick);
+          this.cache.capture(video, this.frameFor(metadata.mediaTime) - this.offset);
+        }
       };
       this.callback = video.requestVideoFrameCallback(tick);
     } else {
@@ -262,11 +282,13 @@ export function usePlayer() {
 const CACHE_BUDGET = 192 * 1024 * 1024;
 
 /**
- * Decodes every frame of a file once in the background (hidden video, sequential seeks)
- * and keeps small canvases of them, like SyncSketch's frame cache.
+ * Desktop reuses the frames presented by the hardware decoder. Other clients
+ * keep the background prefetch path for browsers without transferable frames.
  */
 export class FrameCache {
-  private frames = new Map<number, HTMLCanvasElement>();
+  private frames = new Map<number, HTMLCanvasElement | ImageBitmap>();
+  private worker: Worker | null = null;
+  private busy = false;
   private src = '';
   private token = 0;
   progress = 0;
@@ -275,9 +297,30 @@ export class FrameCache {
 
   clear() {
     this.token++;
+    this.worker?.terminate();
+    this.worker = null;
+    this.busy = false;
+    for (const image of this.frames.values()) if ('close' in image) image.close();
     this.frames.clear();
     this.src = '';
     this.progress = 0;
+  }
+
+  capture(video: HTMLVideoElement, index: number) {
+    if (!this.worker || this.busy || video.seeking || video.readyState < 2 || this.frames.has(index)) return;
+    // Never queue decoder surfaces. If resizing is slow, prioritize playback
+    // and fill the missed preview on a later pass.
+    let frame: VideoFrame | undefined;
+    try {
+      frame = new VideoFrame(video);
+      const actual = Math.round(frame.timestamp * FPS / 1_000_000);
+      if (actual !== index) return;
+      this.worker.postMessage({ frame, index }, [frame]);
+      this.busy = true;
+    } catch {
+      this.worker.terminate();
+      this.worker = null;
+    } finally { frame?.close(); }
   }
 
   prefetch(src: string, frameCount: number, videoWidth: number, videoHeight: number, playing: () => boolean) {
@@ -291,6 +334,28 @@ export class FrameCache {
     const fit = Math.sqrt(budget / 4 / Math.max(1, frameCount) / aspect);
     const width = Math.max(1, Math.floor(Math.min(videoWidth, mobile ? 480 : 960, fit)));
     const height = Math.max(1, Math.round(width * aspect));
+    if (process.env.NEXT_PUBLIC_FR_DESKTOP === '1' && typeof VideoFrame !== 'undefined' &&
+        typeof OffscreenCanvas !== 'undefined' && 'requestVideoFrameCallback' in HTMLVideoElement.prototype) {
+      try {
+        const worker = new Worker(new URL('./preview.worker.ts', import.meta.url), { type: 'module' });
+        this.worker = worker;
+        worker.onmessage = ({ data }: MessageEvent<{ index: number; image: ImageBitmap }>) => {
+          if (worker !== this.worker) { data.image.close(); return; }
+          this.busy = false;
+          this.frames.set(data.index, data.image);
+          this.progress = this.frames.size / frameCount;
+        };
+        worker.onerror = () => {
+          worker.terminate();
+          if (worker === this.worker) this.worker = null;
+        };
+        worker.postMessage({ width, height });
+        return;
+      } catch {
+        this.worker?.terminate();
+        this.worker = null;
+      }
+    }
     const video = document.createElement('video');
     video.muted = true;
     video.preload = 'auto';

@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { Feedback, Segment, Version, WorkPayload } from '@/lib/types';
 import type { FrameRange } from './compare-ranges';
 import { frameLabel } from './feedback-range';
@@ -84,9 +84,36 @@ export function FeedbackPanel({ data, version, frame, list, onFilter, activeId, 
     if (ok) setText('');
   }
 
-  const actions = { onOpen, onToggleDone, onEdit, onDelete,
-    onReply: (parentId: string, value: string) => onSubmit({ text: value, scope: 'frame', parentId }),
-  };
+  // The composer follows every frame. The discussion only changes when a
+  // highlighted note changes. Keep its actions connected to the latest edit state.
+  const handlers = useRef({ onOpen, onToggleDone, onEdit, onDelete, onSubmit, onReassign });
+  useLayoutEffect(() => {
+    handlers.current = { onOpen, onToggleDone, onEdit, onDelete, onSubmit, onReassign };
+  });
+  const threads = useMemo(() => {
+    const actions = {
+      onOpen: (item: Feedback) => handlers.current.onOpen(item),
+      onToggleDone: (item: Feedback) => handlers.current.onToggleDone(item),
+      onEdit: (item: Feedback, text: string) => handlers.current.onEdit(item, text),
+      onDelete: (item: Feedback) => handlers.current.onDelete(item),
+      onReply: (parentId: string, text: string) => handlers.current.onSubmit({ text, scope: 'frame', parentId }),
+    };
+    const highlighted = new Set(followKey.split(','));
+    return groups.map(({ version: source, items }) => <div key={source.id} className="side-section">
+      <h4>V{source.number} 피드백 <span className="n">{items.length}</span></h4>
+      {items.map(item => {
+        const earlier = source.number < version.number;
+        const linked = segmentForMotion(version, item.motionId);
+        const canLink = earlier && canReassign && item.motionId && version.segments.length > 0 && (!linked || version.segments.length > 1);
+        const motion = segmentForMotion(source, item.motionId) ?? linked;
+        return <Item key={item.id} item={item} data={data} replies={replies.get(item.id) ?? []} active={activeId === item.id}
+          here={item.endFrame != null ? highlighted.has(item.id) : lit.includes(item.id)} {...actions}
+          originLabel={filters.versionId ? undefined : `V${source.number}`}
+          motionLabel={item.frame === null && item.motionId ? motion?.name ?? '삭제된 구간' : null}
+          reassign={canLink ? { segments: version.segments, orphan: !linked, onPick: motionId => handlers.current.onReassign(item, motionId) } : undefined} />;
+      })}
+    </div>);
+  }, [groups, version, canReassign, data, replies, activeId, followKey, lit, filters.versionId]);
 
   return <>
     <div className="feedback-feed">
@@ -123,20 +150,7 @@ export function FeedbackPanel({ data, version, frame, list, onFilter, activeId, 
           <h3>{filtered ? '조건에 맞는 피드백이 없습니다' : '아직 피드백이 없습니다'}</h3>
           {!filtered && data.permissions.canComment && <span>프레임을 고른 뒤 코멘트를 남겨 보세요.</span>}
         </div>}
-        {groups.map(({ version: source, items }) => <div key={source.id} className="side-section">
-          <h4>V{source.number} 피드백 <span className="n">{items.length}</span></h4>
-          {items.map(item => {
-            const earlier = source.number < version.number;
-            const linked = segmentForMotion(version, item.motionId);
-            const canLink = earlier && canReassign && item.motionId && version.segments.length > 0 && (!linked || version.segments.length > 1);
-            const motion = segmentForMotion(source, item.motionId) ?? linked;
-            return <Item key={item.id} item={item} data={data} replies={replies.get(item.id) ?? []} active={activeId === item.id}
-              here={item.endFrame != null ? followIds.includes(item.id) : lit.includes(item.id)} {...actions}
-              originLabel={filters.versionId ? undefined : `V${source.number}`}
-              motionLabel={item.frame === null && item.motionId ? motion?.name ?? '삭제된 구간' : null}
-              reassign={canLink ? { segments: version.segments, orphan: !linked, onPick: motionId => onReassign(item, motionId) } : undefined} />;
-          })}
-        </div>)}
+        {threads}
       </div>
     </div>
     {data.permissions.canComment && <div className="composer">

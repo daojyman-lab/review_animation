@@ -103,12 +103,18 @@ function Frame({ box, src, videoRef, scrubRef, onLoaded, drawing, shownStrokes =
   color = '#ff4d4f', brush = 4, opacity = 1, tool = 'pen', paintOverlay, onPick }: Props & { box: ZoomBox }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const live = useRef<Stroke | null>(null);
+  const hasInk = useRef(false);
   // Capture the destination at pen-down, even if the playhead moves before pen-up.
   const commit = useRef(onStroke);
 
   const redraw = () => {
     const element = canvas.current;
     if (!element || !box.w || !box.h) return;
+    // A plain video frame needs no full-size canvas clear or redraw. Clear
+    // once when the last stroke or trajectory disappears.
+    const paint = !!paintOverlay || !!live.current || shownStrokes.length > 0;
+    if (!paint && !hasInk.current) return;
+    hasInk.current = paint;
     const resolution = inkResolution(box, window.devicePixelRatio || 1);
     const width = Math.round(box.w * resolution), height = Math.round(box.h * resolution);
     if (element.width !== width || element.height !== height) { element.width = width; element.height = height; }

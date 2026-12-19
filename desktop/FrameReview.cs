@@ -16,7 +16,7 @@ internal sealed class FrameReview : Form
     readonly WebView2 view = new WebView2();
     readonly Label status = new Label();
     readonly LocalServer server;
-    readonly Button back, forward, reload, openPlayer;
+    readonly Button back, forward, reload;
     readonly FlowLayoutPanel bar;
     readonly ReviewPlayer player;
     bool started, closing, stopped;
@@ -33,8 +33,8 @@ internal sealed class FrameReview : Form
             }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
-            using (var app = new FrameReview(null)) {
-                if (args.Length > 0 && File.Exists(args[0])) app.Shown += delegate { app.player.OpenFile(args[0], false); };
+            string file = args.Length > 0 && File.Exists(args[0]) ? Path.GetFullPath(args[0]) : null;
+            using (var app = new FrameReview(null, file)) {
                 Application.Run(app);
             }
         }
@@ -52,7 +52,9 @@ internal sealed class FrameReview : Form
         return button;
     }
 
-    FrameReview(Uri address)
+    FrameReview(Uri address) : this(address, null) { }
+
+    FrameReview(Uri address, string file)
     {
         home = address;
         if (address == null) server = new LocalServer(Profile);
@@ -75,10 +77,8 @@ internal sealed class FrameReview : Form
         forward = ActionButton("→", 36, delegate { view.GoForward(); });
         reload = ActionButton("새로고침", 82, delegate { view.Reload(); });
         back.Enabled = forward.Enabled = reload.Enabled = false;
-        openPlayer = ActionButton("플레이어로 열기", 138, OpenPlayer, true);
-        bar.Controls.AddRange(new Control[] { openPlayer, back, forward, reload });
+        bar.Controls.AddRange(new Control[] { back, forward, reload });
         if (server != null) {
-            bar.Controls.Add(ActionButton("플레이어", 86, delegate { ShowPlayer(); }));
             bar.Controls.Add(ActionButton("내 PC", 74, delegate {
                 if (home != null && view.CoreWebView2 != null) view.Source = home;
             }));
@@ -103,12 +103,17 @@ internal sealed class FrameReview : Form
         Controls.Add(status);
         Controls.Add(view);
         Controls.Add(bar);
-        player = new ReviewPlayer(ShowProjects, server == null ? null : new EventHandler(OpenShare));
+        if (file == null) {
+            Shown += Start;
+            return;
+        }
+        // The standalone viewer is only constructed for files opened from Explorer.
+        player = new ReviewPlayer(ShowProjects, OpenShare);
         Controls.Add(player);
         player.BringToFront();
-        player.Visible = address == null;
-        bar.Visible = view.Visible = status.Visible = address != null;
-        if (address != null) Shown += Start;
+        bar.Visible = view.Visible = status.Visible = false;
+        bar.Controls.Add(ActionButton("파일로 복귀", 106, delegate { ShowPlayer(); }));
+        Shown += delegate { player.OpenFile(file, false); };
     }
 
     void ShowProjects(object sender, EventArgs e)
@@ -117,7 +122,10 @@ internal sealed class FrameReview : Form
         player.Visible = false;
         bar.Visible = view.Visible = true;
         if (!started) { status.Visible = true; Start(sender, e); }
-        else if (view.CoreWebView2 != null) view.CoreWebView2.Resume();
+        else if (view.CoreWebView2 != null) {
+            view.CoreWebView2.Resume();
+            view.Focus();
+        }
     }
 
     async void ShowPlayer()
@@ -133,30 +141,9 @@ internal sealed class FrameReview : Form
         } catch (InvalidOperationException) { }
     }
 
-    async void OpenPlayer(object sender, EventArgs e)
-    {
-        if (view.CoreWebView2 == null || !SameOrigin(view.Source)) return;
-        ReviewSource source = null;
-        openPlayer.Enabled = false;
-        openPlayer.Text = "불러오는 중…";
-        try {
-            var page = view.Source;
-            source = await ReviewSource.Open(view.CoreWebView2, page, server == null ? null : server.DataFolder);
-            if (IsDisposed || page != view.Source) return;
-            await player.OpenWork(source);
-            source = null;
-            if (!IsDisposed) ShowPlayer();
-        } catch (Exception ex) {
-            if (!IsDisposed) MessageBox.Show(this, ex.Message, "작업 열기");
-        } finally {
-            if (source != null) source.Dispose();
-            if (!IsDisposed) { openPlayer.Text = "플레이어로 열기"; openPlayer.Enabled = true; }
-        }
-    }
-
     protected override bool ProcessCmdKey(ref Message msg, Keys key)
     {
-        if (player.Visible && player.Shortcut(key)) return true;
+        if (player != null && player.Visible && player.Shortcut(key)) return true;
         return base.ProcessCmdKey(ref msg, key);
     }
 
@@ -256,7 +243,7 @@ internal sealed class FrameReview : Form
     protected override async void OnFormClosing(FormClosingEventArgs e)
     {
         base.OnFormClosing(e);
-        if (e.Cancel || stopped || e.CloseReason == CloseReason.FormOwnerClosing) return;
+        if (player == null || e.Cancel || stopped || e.CloseReason == CloseReason.FormOwnerClosing) return;
         // libmpv tears down its child windows on a decoder thread. Keep the
         // Windows message loop running while those windows notify their parent.
         e.Cancel = true;
@@ -264,10 +251,6 @@ internal sealed class FrameReview : Form
         closing = true;
         Enabled = false;
         await System.Threading.Tasks.Task.Yield();
-        foreach (Form window in OwnedForms) {
-            var child = window as FrameReview;
-            if (child != null && !child.IsDisposed) await child.player.Shutdown();
-        }
         await player.Shutdown();
         stopped = true;
         if (!IsDisposed) Close();
@@ -275,7 +258,7 @@ internal sealed class FrameReview : Form
 
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
-        player.Dispose();
+        if (player != null) player.Dispose();
         view.Dispose();
         if (server != null) server.Dispose();
         base.OnFormClosed(e);

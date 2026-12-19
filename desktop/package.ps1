@@ -52,7 +52,7 @@ foreach ($doc in @{'mpv-copyright.txt'='Copyright'; 'mpv-lgpl.txt'='LICENSE.LGPL
     Copy-Item -LiteralPath $file -Destination "$output\runtime"
 }
 $compiler = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
-& $compiler /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 "/win32icon:$cache\app.ico" /win32manifest:desktop\app.manifest "/out:$output\FrameReview.exe" "/reference:$output\$core" "/reference:$output\$forms" /reference:System.Net.Http.dll /reference:System.Web.Extensions.dll desktop\*.cs
+& $compiler /nologo /target:winexe /platform:x64 /optimize+ /codepage:65001 "/win32icon:$cache\app.ico" /win32manifest:desktop\app.manifest "/out:$output\FrameReview.exe" "/reference:$output\$core" "/reference:$output\$forms" desktop\*.cs
 if ($LASTEXITCODE -ne 0) { throw 'Desktop build failed.' }
 
 # Only ship the generated application and runtime. Exclude checkout settings, shortcuts and user data.
