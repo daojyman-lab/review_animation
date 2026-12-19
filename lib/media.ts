@@ -39,8 +39,8 @@ export function probe(file: string): Promise<Probe | null> {
     let out = '';
     let child;
     try {
-      child = spawn(bin, ['-v', 'error', '-select_streams', 'v:0', '-count_packets', '-show_entries',
-        'stream=nb_read_packets,width,height,avg_frame_rate', '-of', 'json', file]);
+      child = spawn(/*turbopackIgnore: true*/ bin, ['-v', 'error', '-select_streams', 'v:0', '-count_packets', '-show_entries',
+        'stream=nb_read_packets,width,height,avg_frame_rate', '-of', 'json', file], { windowsHide: true });
     } catch { resolve(null); return; }
     child.on('error', () => resolve(null));
     child.stdout.on('data', (chunk) => { out += chunk; });

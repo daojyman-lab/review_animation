@@ -1,0 +1,60 @@
+import { execFileSync } from 'node:child_process';
+import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import sharp from 'sharp';
+
+if (process.platform !== 'win32' || process.arch !== 'x64') throw Error('Windows x64 및 x64 Node.js가 필요합니다.');
+const root = fileURLToPath(new URL('../', import.meta.url));
+process.chdir(root);
+const site = 'tools/desktop/site';
+const output = 'dist/FrameReview';
+const run = (exe, args) => execFileSync(exe, args, { stdio: 'inherit', env: {
+  ...process.env, FR_DESKTOP_ROOT: root, NEXT_PUBLIC_FR_DESKTOP: '1', NEXT_TELEMETRY_DISABLED: '1',
+  SYNC_DISABLED: '1', DATA_DIR: path.resolve('tools/desktop/build-data'),
+} });
+
+// Build from an allowlist, never from a running web server's .next or the user's data directory.
+rmSync(site, { recursive: true, force: true });
+mkdirSync(site, { recursive: true });
+for (const name of ['app', 'components', 'lib', 'instrumentation.ts', 'package.json', 'tsconfig.json', 'next.config.ts']) {
+  cpSync(name, path.join(site, name), { recursive: true });
+}
+mkdirSync(path.join(site, 'app/api/desktop'));
+cpSync('desktop/instance.ts', path.join(site, 'app/api/desktop/route.ts'));
+run(process.execPath, ['node_modules/next/dist/bin/next', 'build', site]);
+const standalone = path.join(site, '.next/standalone');
+const server = path.join(standalone, site);
+if (!existsSync(path.join(server, 'server.js'))) throw Error('서버 빌드 위치를 확인하세요.');
+// Only replace the generated runtime. Never remove user files beside the executable.
+const runtime = path.join(output, 'runtime');
+rmSync(runtime, { recursive: true, force: true });
+mkdirSync(runtime, { recursive: true });
+for (const name of ['server.js', 'package.json', '.next']) {
+  cpSync(path.join(server, name), path.join(runtime, name), { recursive: true });
+}
+cpSync(path.join(standalone, 'node_modules'), path.join(runtime, 'node_modules'), { recursive: true, dereference: true });
+cpSync(path.join(site, '.next/static'), path.join(runtime, '.next/static'), { recursive: true });
+cpSync('desktop/host.mjs', path.join(runtime, 'host.mjs'));
+cpSync(process.execPath, path.join(runtime, 'node.exe'));
+for (const file of readdirSync(path.join(runtime, 'node_modules'), { recursive: true })) {
+  if (path.basename(file) !== 'package.json') continue;
+  const folder = path.dirname(file);
+  const original = path.join('node_modules', folder);
+  if (!existsSync(original)) continue;
+  for (const license of readdirSync(original).filter(name => /^(license|notice)(\.|$)/i.test(name))) {
+    cpSync(path.join(original, license), path.join(runtime, 'node_modules', folder, license));
+  }
+}
+
+// Store a PNG rendition of the web app's icon as a 256px Windows icon.
+const png = await sharp('app/icon.svg', { density: 576 }).resize(256, 256).png().toBuffer();
+const icon = Buffer.alloc(22);
+icon.writeUInt16LE(1, 2);
+icon.writeUInt16LE(1, 4);
+icon.writeUInt16LE(1, 10);
+icon.writeUInt16LE(32, 12);
+icon.writeUInt32LE(png.length, 14);
+icon.writeUInt32LE(icon.length, 18);
+writeFileSync('tools/desktop/app.ico', Buffer.concat([icon, png]));
+run('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'RemoteSigned', '-File', 'desktop/package.ps1', process.version]);

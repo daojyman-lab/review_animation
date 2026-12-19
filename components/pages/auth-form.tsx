@@ -47,7 +47,9 @@ export function AuthForm({ next }: { next: string }) {
           <div><i><LinkIcon size={15} /></i><span><b>외부 공유</b>로그인 없이 여는 리뷰 링크, 공개 범위는 프로젝트에서 관리</span></div>
         </div>
       </div>
-      <span className="hint">PC 브라우저(Chrome · Edge · Safari 최신 버전)에 맞춰져 있습니다.</span>
+      <span className="hint">{process.env.NEXT_PUBLIC_FR_DESKTOP === '1'
+        ? '공유 링크를 받으셨나요? 위쪽의 공유 주소 열기를 누르세요.'
+        : 'PC 브라우저(Chrome · Edge · Safari 최신 버전)에 맞춰져 있습니다.'}</span>
     </section>
     <section className="auth-form-wrap">
       <form className="auth-card" onSubmit={submit}>

@@ -1,10 +1,40 @@
 # 프레임 리뷰
 
-애니메이터가 영상 버전을 올리고, 리뷰어가 프레임과 동작 구간에 피드백을 남기는 PC용 리뷰 웹앱입니다. 기획은 [animation-review-plan.md](../0-50f-51-100f/animation-review-plan.md)를 따릅니다.
+애니메이터가 영상 버전을 올리고, 리뷰어가 프레임과 동작 구간에 피드백을 남기는 리뷰 도구입니다. Windows 앱과 웹에서 쓸 수 있습니다. 기획은 [animation-review-plan.md](../0-50f-51-100f/animation-review-plan.md)를 따릅니다.
 
 별도 클라우드 서비스 없이 바로 실행됩니다. 데이터는 `data/` 폴더의 SQLite 파일(`frame-review.db`)과 영상 파일(`data/media`)에 저장됩니다.
 
-## 실행
+## Windows 앱
+
+Windows 10·11 x64에서 **FrameReview.exe**를 실행하세요. 같은 폴더의 DLL과 `runtime` 폴더가 필요합니다. 앱에는 Node.js가 포함되어 있습니다. PC에 WebView2가 없다는 안내가 나오면 [Microsoft WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)을 설치하세요.
+
+- **내 PC**에서 기존 계정으로 로그인해 작업을 엽니다. 앱과 브라우저의 로그인 상태는 따로 관리됩니다. 앱을 처음 사용하는 빈 PC에서는 가입해 새 작업을 만들 수 있습니다.
+- **공유 주소 열기**에 받은 프레임 리뷰 HTTPS 주소를 붙여넣으면 별도 창이 열립니다. 로그인 전에도 사용할 수 있습니다. **내 PC로 돌아가기**를 누르면 공유 창이 닫히고 원래 작업이 보입니다.
+- **데이터 폴더**를 누르면 현재 앱이 쓰는 DB와 영상 폴더가 열립니다. 백업은 앱과 웹 서버를 모두 종료한 뒤 폴더 전체를 복사하세요.
+
+| 실행 위치 | 작업 데이터 |
+| --- | --- |
+| 소스 폴더에서 빌드한 `dist/FrameReview/FrameReview.exe` | 기존 웹 버전과 같은 프로젝트의 `data/` |
+| `FrameReview-Windows-x64.zip`을 풀어 실행한 앱 | 해당 PC의 `%LOCALAPPDATA%\FrameReview\data` |
+
+별도로 설정한 `DATA_DIR`이 있으면 그 위치를 우선합니다. ZIP에는 계정, DB, 업로드한 영상이 들어가지 않습니다.
+
+앱은 실행 중에만 이 PC의 `127.0.0.1`에서 서버를 엽니다. 기본 포트는 43187이며 사용 중이면 빈 포트를 선택합니다. 이 주소는 다른 PC에서 접속할 수 없습니다. 팀원에게 공유하려면 아래의 외부 공개 방법을 사용하고, 공개 서버 주소로 접속해서 링크를 복사하세요.
+
+동일한 데이터를 쓰는 웹 서버와 앱을 함께 실행할 때는 한쪽에 `SYNC_DISABLED=1`을 설정하면 외부 피드백 자동 동기화가 두 번 실행되는 것을 방지할 수 있습니다.
+
+### Windows 앱 빌드 및 업데이트
+
+Windows x64, x64 Node.js 22.13 이상, Windows PowerShell 및 .NET Framework 4.8이 필요합니다. 빌드할 때 앱을 닫고 프로젝트 폴더에서 실행하세요.
+
+```powershell
+npm.cmd ci
+npm.cmd run desktop:build
+```
+
+첫 빌드 때 Microsoft WebView2 SDK와 해당 Node.js 버전의 라이선스를 받습니다. 결과물은 `dist/FrameReview/`와 `dist/FrameReview-Windows-x64.zip`입니다. 다른 PC에서는 ZIP을 새 폴더에 모두 풀고 실행하세요. 기존 웹 빌드와 앱 빌드는 독립적입니다. 소스를 업데이트한 뒤 위 명령으로 앱을 다시 빌드하세요.
+
+## 웹 버전 실행
 
 Node.js 22.13 이상(권장 24 LTS)이 필요합니다.
 
