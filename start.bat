@@ -12,6 +12,15 @@ if not exist node_modules (
   echo 처음 실행이라 필요한 파일을 설치합니다. 몇 분 걸릴 수 있어요...
   call npm install
 )
+node scripts\prepare-web.mjs
+if "%errorlevel%"=="10" (
+  start "" http://localhost:3000
+  exit /b 0
+)
+if errorlevel 1 (
+  pause
+  exit /b 1
+)
 if not exist data\frame-review.db (
   echo 데모 데이터를 준비합니다...
   start "seed" /min cmd /c "node scripts\seed.mjs http://localhost:3000"
@@ -22,4 +31,4 @@ echo 프레임 리뷰를 켰습니다. 브라우저에서 http://localhost:3000 
 echo 데모 계정: animator@demo.local / demo1234
 echo 끄려면 이 창을 닫으세요.
 echo.
-call npm run dev
+call npm run start -- -p 3000

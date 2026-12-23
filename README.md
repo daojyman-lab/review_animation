@@ -74,10 +74,15 @@ Node.js 22.13 이상(권장 24 LTS)이 필요합니다.
 
 ```powershell
 npm.cmd install
-npm.cmd run dev        # http://localhost:3000
+npm.cmd run build
+npm.cmd run start      # http://localhost:3000
 ```
 
-데모 데이터를 넣으려면 서버를 켠 상태에서 다른 터미널에서:
+Windows에서는 `start.bat`으로 웹을 열어도 됩니다. 이미 공유 중이면 같은 서버를 사용합니다. 개발용 `npm.cmd run dev`는 이 PC의 `http://127.0.0.1:3001`에서만 실행합니다. Tailscale과 Cloudflare는 3000번의 배포용 서버에 연결하세요.
+
+소스 폴더에 설치한 Windows 앱과 같은 폴더에서 실행한 웹 서버는 기본적으로 같은 `data` 폴더를 씁니다. 앱에서 저장한 피드백과 구간 변경은 웹에서 작업을 다시 열거나 새로고침하면 보입니다. 실시간 같이 보기는 앱에서도 **공유 주소 열기**로 상대와 같은 서버에 접속하세요.
+
+데모 데이터를 넣으려면 웹 서버를 켠 상태에서 다른 터미널에서 다음을 실행하세요.
 
 ```powershell
 npm.cmd run seed

@@ -13,12 +13,14 @@ if not exist node_modules (
   echo 필요한 파일을 설치합니다...
   call npm install
 )
-if not exist .next\BUILD_ID (
-  echo 배포용으로 준비합니다. 1~2분 걸려요...
-  call npm run build
+node scripts\prepare-web.mjs
+if "%errorlevel%"=="10" goto share
+if errorlevel 1 (
+  pause
+  exit /b 1
 )
-node scripts\stop-server.mjs 3000
 echo 서버를 켭니다...
-start "프레임 리뷰 서버 (닫으면 꺼짐)" /min cmd /k "npx next start -p 3000"
+start "프레임 리뷰 서버 (닫으면 꺼짐)" /min cmd /k "npm run start -- -p 3000"
+:share
 node scripts\tunnel.mjs 3000
 pause
