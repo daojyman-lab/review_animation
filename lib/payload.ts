@@ -4,7 +4,7 @@ import { userNames } from './auth';
 import type { Feedback, Reference, Segment, Trajectory, Version, View, WorkPayload, ReviewStatus } from './types';
 
 type VersionRow = { id: string; number: number; status: string; published: number; published_at: number | null; created_at: number; created_by: string | null; work_date: string | null };
-type ViewRow = { id: string; version_id: string; name: string; frame_count: number; width: number; height: number; frame_offset: number; is_primary: number; has_thumb: number };
+type ViewRow = { id: string; version_id: string; name: string; frame_count: number; width: number; height: number; frame_offset: number; is_primary: number; has_thumb: number; review: number };
 type SegmentRow = { id: string; version_id: string; motion_id: string; merged_from: string; name: string; start_frame: number; end_frame: number; memo: string; color: number };
 type FeedbackRow = { id: string; version_id: string; view_id: string | null; frame: number | null; end_frame: number | null; motion_id: string | null; parent_id: string | null; text: string; strokes: string;
   author_id: string | null; guest_name: string | null; source: string | null; image: string | null; done: number; done_version_id: string | null; created_at: number; edited_at: number | null };
@@ -34,7 +34,7 @@ export function folderPath(folderId: string | null): string[] {
 
 export function mapView(row: ViewRow): View {
   return { id: row.id, name: row.name, frameCount: row.frame_count, width: row.width, height: row.height, offset: row.frame_offset,
-    primary: !!row.is_primary, hasThumb: !!row.has_thumb };
+    primary: !!row.is_primary, hasThumb: !!row.has_thumb, review: row.review === 1 };
 }
 
 export function mapSegment(row: SegmentRow): Segment {

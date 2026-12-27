@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { Activity, useCallback, useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from 'react';
-import { FPS, STATUS_LABEL, type Feedback, type Reference, type ReviewStatus, type Segment, type Stroke, type StrokeTool, type Version, type WorkPayload } from '@/lib/types';
+import { FPS, STATUS_LABEL, type Feedback, type Reference, type ReviewStatus, type Segment, type Stroke, type StrokeTool, type Version, type View, type WorkPayload } from '@/lib/types';
 import { api, avatarColor, withShare } from '../api';
 import { Modal, StatusPill, useAction, useToast } from '../ui';
 import * as I from '../icons';
@@ -108,6 +108,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
   const [loadError, setLoadError] = useState('');
   const [versionId, setVersionId] = useState<string | null>(null);
   const [viewId, setViewId] = useState<string | null>(null);
+  const sources = useRef(new Map<string, string>());
   const [compare, setCompare] = useState<PaneSel | null>(null);
   const [monitor, setMonitor] = useState<{ item: Reference; slot: number } | null>(null);
   const [dragRefId, setDragRefId] = useState<string | null>(null);
@@ -1102,7 +1103,11 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
   const paintSide = (ctx: CanvasRenderingContext2D, w: number, h: number) => {
     for (const layer of comparePathLayers) if (!hiddenPaths.has(layer.name)) paintTrajectory(ctx, w, h, layer, { frame: side.player.frame, range: pathRange });
   };
-  const mediaUrl = (id: string) => withShare(`/api/media/${id}`, shareToken);
+  // Keep each camera's source while the page is open. A copy finishing mid-review must not restart playback.
+  const mediaUrl = (camera: View) => {
+    if (!sources.current.has(camera.id)) sources.current.set(camera.id, withShare(`/api/media/${camera.id}${camera.review ? '?review=1' : ''}`, shareToken));
+    return sources.current.get(camera.id)!;
+  };
 
   if (loadError) return <div className="empty" style={{ height: '100vh' }}><h3>작업을 열 수 없습니다</h3><span>{loadError}</span>{back && <Link className="btn" href={back.href}>{back.label}</Link>}</div>;
   if (!data) return <div className="empty" style={{ height: '100vh' }}><span>불러오는 중…</span></div>;
@@ -1293,7 +1298,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
         <div className="stage-col" data-panel="stage" style={geometry?.boxes.stage}>
           <div className={`stage${split ? ' split' : ''}`} style={{ gridTemplateAreas: activeLayout.areas, gridTemplateColumns: activeLayout.cols, gridTemplateRows: activeLayout.rows }}>
             {/* Keep the paused work video mounted so returning restores its exact frame and zoom. */}
-            <Viewport style={{ gridArea: 'a', visibility: viewerRef ? 'hidden' : undefined }} src={mediaUrl(view.id)} videoRef={main.ref} scrubRef={main.scrubRef} onLoaded={() => { main.player.seek(limitFrame(main.player.frame, mainCut ?? { start: 0, end: timelineLength - 1 })); }}
+            <Viewport style={{ gridArea: 'a', visibility: viewerRef ? 'hidden' : undefined }} src={mediaUrl(view)} videoRef={main.ref} scrubRef={main.scrubRef} onLoaded={() => { main.player.seek(limitFrame(main.player.frame, mainCut ?? { start: 0, end: timelineLength - 1 })); }}
               width={view.width} height={view.height} outOfRange={outOfRange}
               label={hud ? <>{!compact && <><span className="tag">V{version.number}</span>{mainCamera}</>}{mainCut ? <span className="tag">A · {mainCut.start}–{mainCut.end}f</span> : selectedSegment && <span className="tag">{selectedSegment.name}</span>}</> : null}
               readout={hud && split ? `${frame}f` : null} date={hud ? <WorkDate version={version} canEdit={perms.canUpload} onSave={saveWorkDate} /> : null}
@@ -1320,7 +1325,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
                 </button>
                 <span className="tag pane-ref-title" title={viewerRef.title}>{viewerRef.title}</span>
               </>} />}
-            {compareView && compareVersion && <Viewport style={{ gridArea: 'b' }} src={mediaUrl(compareView.id)} videoRef={side.ref} scrubRef={side.scrubRef} onLoaded={() => side.player.seek(mapToCompare(main.player.frame))}
+            {compareView && compareVersion && <Viewport style={{ gridArea: 'b' }} src={mediaUrl(compareView)} videoRef={side.ref} scrubRef={side.scrubRef} onLoaded={() => side.player.seek(mapToCompare(main.player.frame))}
               width={compareView.width} height={compareView.height} outOfRange={compareOut} readout={hud ? `${side.player.frame}f` : null} date={hud ? <WorkDate version={compareVersion} canEdit={perms.canUpload} onSave={saveWorkDate} /> : null} shownStrokes={ink.strokes(compareView.id, side.player.frame)} paintOverlay={comparePathLayers.length ? paintSide : undefined}
               label={<>
                 <PaneVersionSelect versions={data.versions} value={compare!} onChange={(sel) => { userMove(); setCompare(sel); }} />
@@ -1329,7 +1334,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
                 {mainCut ? <span className="tag">B · {side.player.range.start}–{side.player.range.end}f</span> : compareSegment ? <span className="tag">{compareSegment.name} · {compareSegment.start}–{compareSegment.end}f</span> : selectedSegment && <span className="tag" style={{ color: 'var(--warn)' }}>대응 구간 없음</span>}
                 <button className="btn sm" style={{ height: 24 }} onClick={() => { userMove(); setCompare(null); }} title="비교 닫기"><I.X size={12} /></button>
               </>} />}
-            {extraPanes.map((pane) => <Viewport key={pane.index} style={{ gridArea: pane.index === 0 ? 'c' : 'd' }} src={mediaUrl(pane.view.id)} videoRef={pane.handle.ref} scrubRef={pane.handle.scrubRef}
+            {extraPanes.map((pane) => <Viewport key={pane.index} style={{ gridArea: pane.index === 0 ? 'c' : 'd' }} src={mediaUrl(pane.view)} videoRef={pane.handle.ref} scrubRef={pane.handle.scrubRef}
               onLoaded={() => pane.handle.player.seek(mapFor(pane.segment, pane.index === 0 ? 'C' : 'D')(main.player.frame))}
               shownStrokes={ink.strokes(pane.view.id, pane.handle.player.frame)}
               width={pane.view.width} height={pane.view.height} readout={hud ? `${pane.handle.player.frame}f` : null} date={hud ? <WorkDate version={pane.version} canEdit={perms.canUpload} onSave={saveWorkDate} /> : null}

@@ -282,8 +282,9 @@ export function usePlayer() {
 const CACHE_BUDGET = 192 * 1024 * 1024;
 
 /**
- * Desktop reuses the frames presented by the hardware decoder. Other clients
- * keep the background prefetch path for browsers without transferable frames.
+ * Reuse the frames the visible video already decoded. A second hidden video would
+ * compete for the decoder and the connection, and break the browser's cached copy
+ * of the file. It remains only for browsers without transferable frames.
  */
 export class FrameCache {
   private frames = new Map<number, HTMLCanvasElement | ImageBitmap>();
@@ -334,7 +335,7 @@ export class FrameCache {
     const fit = Math.sqrt(budget / 4 / Math.max(1, frameCount) / aspect);
     const width = Math.max(1, Math.floor(Math.min(videoWidth, mobile ? 480 : 960, fit)));
     const height = Math.max(1, Math.round(width * aspect));
-    if (process.env.NEXT_PUBLIC_FR_DESKTOP === '1' && typeof VideoFrame !== 'undefined' &&
+    if (typeof VideoFrame !== 'undefined' &&
         typeof OffscreenCanvas !== 'undefined' && 'requestVideoFrameCallback' in HTMLVideoElement.prototype) {
       try {
         const worker = new Worker(new URL('./preview.worker.ts', import.meta.url), { type: 'module' });

@@ -6,9 +6,12 @@ import { pipeline } from 'node:stream/promises';
 import path from 'node:path';
 import { get, MEDIA_DIR } from './db';
 import { fail } from './http';
+import { fileTag, planRange } from './http-range';
 import { FPS, MAX_FRAMES } from './types';
 
 export const mediaPath = (name: string) => path.join(MEDIA_DIR, name);
+/** Light playback copy that sits next to an uploaded `${viewId}.mp4`. */
+export const reviewName = (viewId: string) => `${viewId}.review.mp4`;
 
 export function validatePoseFrame(frame: number | null, versionId: string | null, motionId: string | null, image: boolean) {
   if (frame === null) return;
@@ -27,7 +30,8 @@ export async function saveBlob(file: File, name: string) {
 }
 
 export async function removeMedia(...names: string[]) {
-  await Promise.all(names.map((name) => unlink(mediaPath(name)).catch(() => undefined)));
+  const copies = names.filter((name) => name.endsWith('.mp4')).map((name) => reviewName(name.slice(0, -4)));
+  await Promise.all([...names, ...copies].map((name) => unlink(mediaPath(name)).catch(() => undefined)));
 }
 
 type Probe = { frameCount: number; width: number; height: number };
@@ -84,17 +88,16 @@ export async function readVideoUpload(form: FormData, viewId: string): Promise<P
 export async function serveFile(request: Request, file: string, type: string): Promise<Response> {
   let info;
   try { info = await stat(file); } catch { return new Response('Not found', { status: 404 }); }
-  const size = info.size;
+  const { size, mtimeMs } = info;
   const { createReadStream } = await import('node:fs');
-  const range = request.headers.get('range');
-  const headers: Record<string, string> = { 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Cache-Control': 'private, max-age=3600' };
-  if (range) {
-    const match = /bytes=(\d*)-(\d*)/.exec(range);
-    let start = match?.[1] ? Number(match[1]) : 0;
-    let end = match?.[2] ? Number(match[2]) : size - 1;
-    if (!match?.[1] && match?.[2]) { start = Math.max(0, size - Number(match[2])); end = size - 1; }
-    if (start >= size || end < start) return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${size}` } });
-    end = Math.min(end, size - 1);
+  // Without a validator, browsers cannot reuse partial video responses and download everything again.
+  const tag = fileTag(size, mtimeMs);
+  const headers: Record<string, string> = { 'Content-Type': type, 'Accept-Ranges': 'bytes', 'Cache-Control': 'private, max-age=3600', ETag: tag };
+  const plan = planRange(request.headers, size, tag);
+  if (plan.status === 304) return new Response(null, { status: 304, headers });
+  if (plan.status === 416) return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${size}` } });
+  if (plan.status === 206) {
+    const { start, end } = plan;
     const stream = Readable.toWeb(createReadStream(file, { start, end })) as ReadableStream;
     return new Response(stream, { status: 206, headers: { ...headers, 'Content-Range': `bytes ${start}-${end}/${size}`, 'Content-Length': String(end - start + 1) } });
   }

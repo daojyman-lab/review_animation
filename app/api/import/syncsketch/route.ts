@@ -3,6 +3,7 @@ import { all, get, id as newId, now, run, tx } from '@/lib/db';
 import { body, fail, handler, str } from '@/lib/http';
 import { removeMedia } from '@/lib/media';
 import { insertExtraView, insertVersion } from '@/lib/new-version';
+import { queueReviewCopies } from '@/lib/review-copy';
 import { importSyncSketchVideo, type SyncSketchVideo } from '@/lib/sync/syncsketch-media';
 import { listProjects } from '@/lib/projects';
 import { importSyncSketch, type SyncSketchPayload } from '@/lib/sync/engine';
@@ -157,6 +158,7 @@ export const POST = handler(async (request) => {
     if (media) await removeMedia(`${viewId}.mp4`, `${viewId}.jpg`);
     throw error;
   }
+  if (media) queueReviewCopies();
 
   const { linkId, camera, number } = destination;
   const result = await importSyncSketch(linkId, versionId!, payload, camera);
