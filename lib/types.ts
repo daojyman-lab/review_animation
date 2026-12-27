@@ -23,6 +23,8 @@ export type View = {
   offset: number;
   primary: boolean;
   hasThumb: boolean;
+  /** A light playback copy is ready. */
+  review: boolean;
 };
 
 export type Segment = {

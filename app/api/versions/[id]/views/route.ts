@@ -3,6 +3,7 @@ import { get, id as newId } from '@/lib/db';
 import { fail, handler } from '@/lib/http';
 import { readVideoUpload } from '@/lib/media';
 import { insertExtraView } from '@/lib/new-version';
+import { queueReviewCopies } from '@/lib/review-copy';
 
 export const POST = handler<{ id: string }>(async (request, { id }) => {
   const version = get<{ project_id: string }>('SELECT w.project_id FROM versions v JOIN works w ON w.id = v.work_id WHERE v.id = ?', id) ?? fail(404, '버전을 찾을 수 없습니다.');
@@ -15,5 +16,6 @@ export const POST = handler<{ id: string }>(async (request, { id }) => {
   const viewId = newId('vw_');
   const media = await readVideoUpload(form, viewId);
   insertExtraView(id, viewId, media, name, offset);
+  queueReviewCopies();
   return { id: viewId };
 });

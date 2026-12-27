@@ -33,6 +33,7 @@ for (const name of ['app', 'components', 'lib', 'instrumentation.ts', 'package.j
 }
 mkdirSync(path.join(site, 'app/api/desktop'));
 cpSync('desktop/instance.ts', path.join(site, 'app/api/desktop/route.ts'));
+run(process.execPath, ['scripts/ensure-ffmpeg.mjs']);
 run(process.execPath, ['node_modules/next/dist/bin/next', 'build', site]);
 const standalone = path.join(site, '.next/standalone');
 const server = path.join(standalone, site);
@@ -48,6 +49,11 @@ cpSync(path.join(standalone, 'node_modules'), path.join(runtime, 'node_modules')
 cpSync(path.join(site, '.next/static'), path.join(runtime, '.next/static'), { recursive: true });
 cpSync('desktop/host.mjs', path.join(runtime, 'host.mjs'));
 cpSync(process.execPath, path.join(runtime, 'node.exe'));
+// The converter is started as a separate program, so Next's file tracing does not see it.
+for (const name of ['ffmpeg.exe', 'ffmpeg.exe.LICENSE', 'ffmpeg.exe.README', 'LICENSE', 'package.json']) {
+  const file = path.join('node_modules/ffmpeg-static', name);
+  if (existsSync(file)) cpSync(file, path.join(runtime, file));
+}
 for (const file of readdirSync(path.join(runtime, 'node_modules'), { recursive: true })) {
   if (path.basename(file) !== 'package.json') continue;
   const folder = path.dirname(file);
