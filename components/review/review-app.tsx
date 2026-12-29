@@ -1325,7 +1325,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
           onClick={() => drawing ? setDrawing(false) : chooseTool(tool)}>{drawing ? <I.Check /> : <I.Pen />}{drawing ? '완료' : '스케치'}</button>}
         {compact && <button className="btn ghost icon mobile-sound" aria-label={muted ? '소리 켜기' : '음소거'} onClick={() => setMuted(!muted)}><I.Audio muted={muted} size={18} /></button>}
         {!compact && version && data.versions.length > 1 && <div className="rel" onClick={(event) => event.stopPropagation()}>
-          {compareVersion && !sameVersionCompare
+          {compareVersion && !sameVersionCompare && !refsView
             ? <button className="btn sm active" onClick={() => { userMove(); setCompare(null); }}><I.Columns size={13} />V{compareVersion.number}과 비교 중<I.X size={12} /></button>
             : <button className="btn sm" onClick={() => setMenu(menu === 'compare' ? null : 'compare')}><I.Columns size={13} />버전 비교</button>}
           {menu === 'compare' && <div className="menu" style={{ right: 0, top: 36 }}>
