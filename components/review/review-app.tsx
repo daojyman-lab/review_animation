@@ -15,7 +15,7 @@ import { Viewport } from './viewport';
 import { alignedFrame, fitRange, limitFrame, referenceBounds, type CompareCuts, type CompareTrack, type FrameRange } from './compare-ranges';
 import { CompareRangesPanel } from './compare-ranges-panel';
 import { ReferenceMonitor } from './reference-monitor';
-import { cleanRefsView, fillPanes, REF_SLOTS, setPane, type RefsPlayback, type RefsView } from './reference-compare';
+import { cleanRefsView, clipId, clipView, REF_SLOTS, resizePanes, setPane, type RefsPlayback, type RefsView } from './reference-compare';
 import { ReferenceCompare } from './reference-compare-view';
 import { copyPose, pastedPose } from './pose-clipboard';
 import { clipSeconds } from './reference-playback';
@@ -115,7 +115,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
   const [monitor, setMonitor] = useState<{ item: Reference; slot: number } | null>(null);
   const [dragRefId, setDragRefId] = useState<string | null>(null);
   const [viewerId, setViewerId] = useState<string | null>(null);
-  /** References compared without the work video. The work screen stays underneath, paused. */
+  /** Set while a reference fills the main pane of a split. The work screen stays underneath, paused. */
   const [refsView, setRefsView] = useState<RefsView | null>(null);
   const [refsRemote, setRefsRemote] = useState<RefsPlayback | null>(null);
   const refsPlayback = useRef<RefsPlayback>({ frame: 0, playing: false, rate: 1, loop: true });
@@ -186,7 +186,22 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
     takeLive();
   };
   /** Bring the work video back after viewing or comparing references. */
-  const showWork = () => { setViewerId(null); setRefsView(null); };
+  const showWork = () => {
+    setViewerId(null);
+    if (!refsView) return;
+    // Only the main pane changes back. The others keep what they show.
+    const panes = refsView.ids.slice(1).map(paneFromId);
+    setRefsView(null);
+    setCompare(panes[0]);
+    setExtra(panes.slice(1));
+    setLayout(refsView.layout);
+  };
+  const paneFromId = (id: string | null): PaneSel => {
+    const viewKey = id && clipView(id);
+    const owner = viewKey ? data?.versions.find((v) => v.views.some((item) => item.id === viewKey)) : null;
+    if (owner) return { versionId: owner.id, viewId: viewKey! };
+    return id && !viewKey ? { versionId: '', viewId: null, refId: id, refSync: true } : { versionId: version?.id ?? '', viewId: view?.id ?? null };
+  };
   const takeLive = () => {
     if (liveRef.current.following) liveRef.current.take();
   };
@@ -460,8 +475,9 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
     return list;
   }
   function applyLayout(id: LayoutId) {
-    userMove();
     const panes = layoutOf(id).panes;
+    if (refsView && panes > 1) { takeLive(); setRefsView(resizePanes(refsView, id, panes)); return; }
+    userMove();
     if (panes === 1) { setCompare(null); setExtra([]); setLayout('1'); return; }
     if (editSegments) { toast('구간 편집을 저장하거나 취소한 뒤 화면을 나눌 수 있습니다.', true); return; }
     const used: PaneSel[] = [];
@@ -480,45 +496,37 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
     setExtra(nextExtra);
     setLayout(id);
   }
-  /** `index` follows `dropAreas`: in a normal split 0 is pane B, among references 0 is pane A. */
+  /** Put a reference in a pane, counted from A. On a single screen it opens beside the work video. */
   function placeReference(index: number, refId: string) {
     setDragRefId(null);
-    if (!version || !data?.references.some((item) => item.id === refId)) return;
-    if (refsView) { takeLive(); setRefsView(setPane(refsView, index, refId)); }
-    else assignPane(index, refId);
-  }
-  /** Dropping a reference on the work video when every other pane is a reference leaves references only. */
-  function dropReference(index: number, refId: string) {
-    if (dropAreas[index] !== 'a' || !split) { placeReference(split && allRefs ? index - 1 : index, refId); return; }
-    setDragRefId(null);
-    openRefs(activeLayout.id, [refId, compareRef!.id, ...extraRefPanes.map((pane) => pane.ref.id)]);
-  }
-  /** Compare references without the work video, starting from those already on screen. */
-  function openRefs(id: LayoutId, picked?: string[]) {
-    if (!data) return;
-    if (editSegments) { toast('구간 편집을 저장하거나 취소한 뒤 비교할 수 있습니다.', true); return; }
+    if (!version || !view || !data?.references.some((item) => item.id === refId)) return;
+    if (refsView) { takeLive(); setRefsView(setPane(refsView, index, refId)); return; }
+    if (!split || index > 0) { assignPane(Math.max(0, index - 1), refId); return; }
     takeLive();
     pauseAll();
-    setViewerId(null);
     setDrawing(false);
-    const moving = (item: Reference) => item.kind === 'video' || item.kind === 'youtube';
-    const candidates = [...visibleRefs, ...data.references].sort((a, b) => Number(moving(b)) - Number(moving(a))).map((item) => item.id);
-    const current = picked ?? refsView?.ids ?? [compareRef?.id, ...extraRefPanes.map((pane) => pane.ref.id)].filter((item) => item !== undefined);
-    const ids = fillPanes(current, candidates, layoutOf(id).panes);
     setRefsRemote(null);
-    setRefsView({ layout: id, ids, cuts: ids.map((item, i) => item && item === refsView?.ids[i] ? refsView.cuts[i] ?? null : null) });
+    const others = [comparePane, ...extraAll].map((pane) => pane.ref?.id ?? clipId((pane.view ?? view).id));
+    setRefsView({ layout: activeLayout.id, ids: [refId, ...others], cuts: [refId, ...others].map(() => null) });
   }
   function closeRefsPane(index: number) {
+    if (!refsView || index === 0) { userMove(); return; }
     takeLive();
-    if (!refsView || refsView.ids.length <= 2) { setRefsView(null); return; }
     const keep = (_: unknown, i: number) => i !== index;
-    setRefsView({ layout: FEWER[refsView.ids.length - 1], ids: refsView.ids.filter(keep), cuts: refsView.cuts.filter(keep) });
+    if (refsView.ids.length > 2) {
+      setRefsView({ layout: FEWER[refsView.ids.length - 1], ids: refsView.ids.filter(keep), cuts: refsView.cuts.filter(keep) });
+      return;
+    }
+    // One pane left: the main reference stays on a single screen.
+    setRefsView(null);
+    setCompare(null);
+    setViewerId(refsView.ids[0]);
   }
   function assignPane(index: number, refId: string) {
     if (editSegments) { toast('구간 편집을 저장하거나 취소한 뒤 비교할 수 있습니다.', true); return; }
     userMove();
     const next = { versionId: '', viewId: null, refId, refSync: true };
-    if (!split) {
+    if (!split && !refsView) {
       setCompare(next);
       setExtra([]);
       setLayout(window.matchMedia('(orientation: portrait)').matches ? '2v' : '2h');
@@ -588,7 +596,8 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
       if (JSON.stringify(nextExtra) !== JSON.stringify(extra)) setExtra(nextExtra);
     }
     const refsLayout = layoutOf(state.refs?.layout ?? '1');
-    const nextRefs = cleanRefsView(state.refs, refsLayout.panes, (id) => data.references.some((item) => item.id === id));
+    const nextRefs = cleanRefsView(state.refs, refsLayout.panes, (id) => data.references.some((item) => item.id === id)
+      || data.versions.some((v) => v.views.some((item) => item.id === clipView(id))));
     setViewerId(null);
     setRefsView((current) => {
       const next = nextRefs && { layout: refsLayout.id, ...nextRefs };
@@ -886,7 +895,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
   const references = data?.references ?? [];
   const draggedRef = dragRefId ? references.find((item) => item.id === dragRefId) : null;
   const viewerRef = !split && viewerId ? references.find(item => item.id === viewerId) : null;
-  useEffect(() => { setViewerId(null); }, [versionId, viewId, split]);
+  useEffect(() => { setViewerId(null); }, [versionId, viewId]);
   function viewReference(id: string) {
     setDragRefId(null);
     pauseAll();
@@ -1126,9 +1135,6 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
   /** A folded panel leaves only a small arrow in the top-right corner. */
   const sideArrow = sideCollapsed && !portrait && !(compact && expanded);
   const dockArrow = hasDock && !dockOpen && !sideArrow;
-  /** Panes a dragged reference can land on. The work video's own pane joins once every other pane is a reference. */
-  const allRefs = split && !!compareRef && extraRefPanes.length === activeLayout.panes - 2;
-  const dropAreas = !split ? ['a'] : ['a', 'b', 'c', 'd'].slice(allRefs ? 0 : 1, activeLayout.panes);
   const workspace = useWorkspace(panelPosition, dockState, sideCollapsed || (compact && expanded), setTab);
   const { editing: customizing, geometry, settings } = workspace;
   const slots = geometry?.slots ?? [];
@@ -1174,6 +1180,14 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
     if (!sources.current.has(camera.id)) sources.current.set(camera.id, withShare(`/api/media/${camera.id}${camera.review ? '?review=1' : ''}`, shareToken));
     return sources.current.get(camera.id)!;
   };
+  /** Work videos offered beside a reference in the main pane, trimmed to the selected motion. */
+  const clips: Reference[] = refsView ? reviewVersions.flatMap((v) => v.views.map((camera) => {
+    const range = selectedMotion ? segmentForMotion(v, selectedMotion) : null;
+    const start = range ? Math.max(0, range.start - camera.offset) : 0;
+    const end = range ? range.end + 1 - camera.offset : 0;
+    return { id: clipId(camera.id), kind: 'video', title: `V${v.number} · ${camera.name}`, url: mediaUrl(camera),
+      start: end > start ? start / FPS : null, end: end > start ? end / FPS : null, versionId: v.id, motionId: null, frame: null } as Reference;
+  })) : [];
 
   if (loadError) return <div className="empty" style={{ height: '100vh' }}><h3>작업을 열 수 없습니다</h3><span>{loadError}</span>{back && <Link className="btn" href={back.href}>{back.label}</Link>}</div>;
   if (!data) return <div className="empty" style={{ height: '100vh' }}><span>불러오는 중…</span></div>;
@@ -1324,7 +1338,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
           onClick={() => changeCuts(mainCut ? null : {}, mainCut ? frame : tracks[0].range.start)}>
           <I.Scissors size={13} />비교 구간</button>}
         <button className={`btn sm hud-toggle${hud ? ' active' : ''}`} onClick={() => setHud((value) => !value)} title="HUD 켜기/끄기 (H): 버전·시점 표시, 작업 날짜, 프레임 숫자">HUD</button>
-        <LayoutPicker value={refsView?.layout ?? activeLayout.id} onChange={applyLayout} refsOnly={!!refsView} onRefs={references.length ? openRefs : undefined} open={menu === 'layout'} onOpen={(open) => setMenu(open ? 'layout' : null)} />
+        <LayoutPicker value={refsView?.layout ?? activeLayout.id} onChange={applyLayout} open={menu === 'layout'} onOpen={(open) => setMenu(open ? 'layout' : null)} />
       </>} />;
   };
 
@@ -1417,10 +1431,10 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
             {extraRefPanes.map((pane) => <RefPane key={`ref-${pane.index}`} style={{ gridArea: pane.index === 0 ? 'c' : 'd' }} item={pane.ref} token={shareToken}
               onDuration={reportDuration} sync={syncFor(pane.index === 0 ? 'C' : 'D', pane.ref, pane.refSync)}
               label={refPaneLabel(pane.sel!, pane.ref, pane.index + 1, (next) => setExtra((list) => list.map((sel, i) => i === pane.index ? next : sel)), () => closeExtraPane(pane.index), '이 화면 닫기')} />)}
-            {draggedRef && !refsView && <ReferenceDropTargets item={draggedRef} areas={dropAreas} onPlace={dropReference} onView={split ? undefined : viewReference} />}
+            {draggedRef && !refsView && <ReferenceDropTargets item={draggedRef} areas={['a', 'b', 'c', 'd'].slice(0, activeLayout.panes)} onPlace={placeReference} onView={split ? undefined : viewReference} />}
           </div>
-          {refsView && <ReferenceCompare view={refsView} references={references} versions={reviewVersions} token={shareToken} durations={durations} onDuration={reportDuration}
-            onTouch={takeLive} onChange={setRefsView} onClosePane={closeRefsPane} onExit={() => { takeLive(); setRefsView(null); }}
+          {refsView && <ReferenceCompare view={refsView} references={references} clips={clips} versions={reviewVersions} token={shareToken} durations={durations} onDuration={reportDuration}
+            onTouch={takeLive} onChange={setRefsView} onClosePane={closeRefsPane} onExit={userMove}
             dragged={draggedRef} onPlace={placeReference} paused={!!monitor || !!dialog} remote={refsRemote} onPlayback={shareRefsPlayback} keys={refsKeys} />}
           {dockArrow && <button type="button" className="panel-arrow" onClick={() => setDockOpen(true)} title="레퍼런스 패널 펼치기" aria-label="레퍼런스 패널 펼치기"><I.ChevronLeft size={16} /></button>}
           <Timeline disabled={!!viewerRef} frameCount={timelineLength} frame={frame} onSeek={seek} segments={segments} selectedMotion={selectedMotion} onSelectMotion={selectMotion}
@@ -1527,7 +1541,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
                   onUpdate={(layer, patch) => void updateLayer(layer.id, patch)} onDelete={(layer) => void deleteLayer(layer.id)} saving={savingPath} />}
                 {tab === 'refs' && <ReferencesPanel references={references} frame={frame} onGoToPose={goToPose} onReferenceDrag={setDragRefId}
                   filters={referenceFilters} onFilter={setReferenceFilters}
-                  onTrim={openMonitor} onPreview={pauseAll} onView={viewReference} onCompare={compact && !portrait ? placeReference : undefined} panes={refsView?.ids.length ?? activeLayout.panes} slots={refsView ? REF_SLOTS.slice(0, refsView.ids.length) : ['B', 'C', 'D'].slice(0, Math.max(1, activeLayout.panes - 1))} segments={segments} versions={reviewVersions} currentVersionId={version?.id ?? null} selectedMotion={selectedMotion} canEdit={perms.member} token={shareToken}
+                  onTrim={openMonitor} onPreview={pauseAll} onView={viewReference} onCompare={compact && !portrait ? placeReference : undefined} panes={refsView?.ids.length ?? activeLayout.panes} slots={refsView || split ? REF_SLOTS.slice(0, refsView?.ids.length ?? activeLayout.panes) : ['B']} segments={segments} versions={reviewVersions} currentVersionId={version?.id ?? null} selectedMotion={selectedMotion} canEdit={perms.member} token={shareToken}
                   hidden={new Set(references.filter((item) => !visibleRefs.includes(item)).map((item) => item.id))} onToggleHidden={toggleRef} onAdd={addReference} onDelete={deleteReference} onEdit={editReference} onDuplicate={duplicateReference} onReorder={(a, b, after) => void reorderReferences(a, b, after)} />}
               </div>
             </aside>
@@ -1546,7 +1560,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
       ...(monitor.item.kind === 'youtube' ? { youtube: monitor.item.url } : { src: withShare(monitor.item.url, shareToken) }),
       title: monitor.item.title, start: monitor.item.start, end: monitor.item.end,
     }} initial={cuts?.['BCD'[monitor.slot] + ':ref:' + monitor.item.id]} slot={monitor.slot}
-      slots={Math.max(1, activeLayout.panes - 1)} canSave={perms.member} onClose={() => setMonitor(null)}
+      slots={Math.max(1, (refsView?.ids.length ?? activeLayout.panes) - 1)} canSave={perms.member} onClose={() => setMonitor(null)}
       onImport={async (range, duration, slot, save) => {
         if (editSegments) { toast('구간 편집을 마친 뒤 비교할 수 있습니다.', true); return false; }
         if (save && !await editReference(monitor.item, clipSeconds(range, FPS))) return false;

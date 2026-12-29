@@ -2,10 +2,10 @@ import { fitRange, referenceBounds, type CompareTrack, type FrameRange } from '.
 import type { LayoutId } from './draw-toolbar';
 import type { Reference } from '../../lib/types';
 
-/** A split screen where every pane shows a reference. The work video is not part of it. */
+/** A split screen whose main pane shows a reference. The other panes hold references or work clips. */
 export type RefsView = {
   layout: LayoutId;
-  /** One reference per pane, A first. Null is a pane still waiting for a choice. */
+  /** A reference or work clip per pane, A first. Null is a pane still waiting for a choice. */
   ids: (string | null)[];
   /** Playback range picked for each pane; null uses the range saved with the reference. */
   cuts: (FrameRange | null)[];
@@ -16,12 +16,15 @@ export type RefsPlayback = { frame: number; playing: boolean; rate: number; loop
 
 export const REF_SLOTS = ['A', 'B', 'C', 'D'];
 
-/** Keep the current choices and fill the remaining panes with references that are not shown yet. */
-export function fillPanes(current: (string | null)[], candidates: string[], panes: number): (string | null)[] {
-  const ids = current.slice(0, panes);
-  const unused = [...new Set(candidates)].filter((id) => !ids.includes(id));
-  while (ids.length < panes) ids.push(null);
-  return ids.map((id) => id ?? unused.shift() ?? null);
+/** Work clips share the panes with references. Their ids carry a prefix so the two never mix. */
+const CLIP = 'view:';
+export const clipId = (viewId: string) => CLIP + viewId;
+export const clipView = (id: string) => id.startsWith(CLIP) ? id.slice(CLIP.length) : null;
+
+/** Change the number of panes, keeping what is shown. New panes start empty. */
+export function resizePanes(view: RefsView, layout: LayoutId, panes: number): RefsView {
+  const fit = <T,>(list: (T | null)[]) => Array.from({ length: panes }, (_, i) => list[i] ?? null);
+  return { layout, ids: fit(view.ids), cuts: fit(view.cuts) };
 }
 
 export function setPane(view: RefsView, index: number, id: string | null): RefsView {
