@@ -236,7 +236,7 @@ export function VideoLoop({ src, start, end, sync = null, onDuration, background
       <button key={value} className={`btn sm${rate === value ? ' active' : ''}`} onClick={() => setRate(value)}>{value}x</button>)}
     </div>}
     <div className="ref-video-bar">
-      {synced ? <span title="메인 영상의 재생·프레임 이동을 그대로 따라갑니다">메인 재생에 맞춤</span> : <>
+      {synced ? <span title="재생과 프레임 이동을 함께 따라갑니다">{sync?.range ? '함께 재생' : '메인 재생에 맞춤'}</span> : <>
         <button className="btn sm" title="이전 프레임 (, 또는 ←)" aria-label="이전 프레임" onClick={() => step(-1)}>◀︎ 1f</button>
         <button className="btn sm" title="재생/정지 (Space)" aria-label={paused ? '재생' : '정지'} onClick={toggle}>{paused ? '▶︎' : '❚❚'}</button>
         <button className="btn sm" title="다음 프레임 (. 또는 →)" aria-label="다음 프레임" onClick={() => step(1)}>1f ▶︎</button>
@@ -291,12 +291,14 @@ function DragGrip() {
 }
 
 /** This grid floats above the videos and iframes only while an in-app reference is being dragged. */
-export function ReferenceDropTargets({ panes, item, onPlace, onView }: {
-  panes: number; item: Reference; onPlace: (slot: number, id: string) => void; onView: (id: string) => void;
+export function ReferenceDropTargets({ areas, item, onPlace, onView }: {
+  /** Panes that accept the reference; a drop reports the index in this list. */
+  areas: string[]; item: Reference; onPlace: (index: number, id: string) => void;
+  /** Set on a single screen, where a clip replaces the work video instead of splitting it. */
+  onView?: (id: string) => void;
 }) {
   const [over, setOver] = useState<number | null>(null);
-  const solo = canViewSolo(item, panes);
-  const areas = panes === 1 ? ['a'] : ['b', 'c', 'd'].slice(0, panes - 1);
+  const solo = !!onView && canViewSolo(item, 1);
   return <div className="ref-drop-grid">
     {areas.map((area, index) => <div key={area} style={{ gridArea: area }}
       className={`ref-drop-zone${over === index ? ' over' : ''}`}
@@ -311,11 +313,11 @@ export function ReferenceDropTargets({ panes, item, onPlace, onView }: {
         event.preventDefault();
         const id = event.dataTransfer.getData(REFERENCE_DRAG);
         if (id !== item.id) return;
-        if (solo) onView(id);
+        if (solo) onView?.(id);
         else onPlace(index, id);
       }}>
       <div>
-        <strong>{solo ? '작업 영상 자리에 레퍼런스 보기' : panes === 1 ? '비교 화면 열기' : area.toUpperCase() + ' 화면에 놓기'}</strong>
+        <strong>{solo ? '작업 영상 자리에 레퍼런스 보기' : onView ? '비교 화면 열기' : area.toUpperCase() + ' 화면에 놓기'}</strong>
         <span>{item.title}</span>
       </div>
     </div>)}
@@ -371,6 +373,13 @@ export function useDragReorder(onMove: (dragged: string, target: string, after: 
       },
     }),
   };
+}
+
+/** Name and scope of a reference in a picker. */
+export function referenceOption(ref: Reference, versions: Version[]) {
+  const version = versions.find((v) => v.id === ref.versionId);
+  const segment = version?.segments.find((s) => s.motionId === ref.motionId);
+  return `${ref.title} · ${[version ? 'V' + version.number : '공통', ref.frame != null ? ref.frame + 'f' : segment?.name].filter(Boolean).join(' / ')}`;
 }
 
 export function RefCard({ item, onClose, token, scopeLabel, dragHandle, dropTarget, background }: { background?: boolean; item: Reference; onClose?: () => void; token: string | null; scopeLabel: string; dragHandle?: DragHandle; dropTarget?: object }) {
@@ -436,11 +445,13 @@ type PanelProps = {
   onView: (id: string) => void;
   onCompare?: (slot: number, refId: string) => void;
   panes: number;
+  /** Pane letters `onCompare` can fill, in the order of its slot numbers. */
+  slots: string[];
 };
 
 export type RefPatch = { title?: string; url?: string; start?: number | null; end?: number | null; versionId?: string | null; motionId?: string | null; frame?: number | null };
 
-export function ReferencesPanel({ references, frame, onGoToPose, segments, versions, filters, onFilter, currentVersionId, selectedMotion, canEdit, token, hidden, onToggleHidden, onAdd, onDelete, onEdit, onDuplicate, onReorder, onReferenceDrag, onView, onCompare, panes, onPreview, onTrim }: PanelProps) {
+export function ReferencesPanel({ references, frame, onGoToPose, segments, versions, filters, onFilter, currentVersionId, selectedMotion, canEdit, token, hidden, onToggleHidden, onAdd, onDelete, onEdit, onDuplicate, onReorder, onReferenceDrag, onView, onCompare, panes, slots, onPreview, onTrim }: PanelProps) {
   const [preview, setPreview] = useState<File | string | null>(null);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [showAdd, setShowAdd] = useState(!onCompare && !references.length);
@@ -604,12 +615,12 @@ export function ReferencesPanel({ references, frame, onGoToPose, segments, versi
           </div>
           {(item.kind === 'video' || item.kind === 'youtube') && <button className="btn sm ref-trim" title="미리 보고 구간 선택"
             aria-label={item.title + ' 구간 선택'} onClick={() => onTrim(item)}>[ ]</button>}
-          {onCompare ? (panes <= 2
+          {onCompare ? (slots.length < 2
             ? <button className="btn sm active" onClick={() => onCompare(0, item.id)}>비교</button>
             : <select className="select sm ref-slot" aria-label={item.title + ' 비교할 화면'} value=""
               onChange={(event) => onCompare(Number(event.target.value), item.id)}>
               <option value="" disabled>비교</option>
-              {['B', 'C', 'D'].slice(0, panes - 1).map((slot, i) => <option key={slot} value={i}>{slot} 화면</option>)}
+              {slots.map((slot, i) => <option key={slot} value={i}>{slot} 화면</option>)}
             </select>)
             : item.versionId && item.versionId !== currentVersionId
             ? <button className="btn sm" disabled title={`${versionName(item.versionId)}을(를) 볼 때 옆 패널에 띄울 수 있습니다`}>{versionName(item.versionId)} 전용</button>

@@ -70,16 +70,18 @@ test('moving a whole group and resizing leave every pane accessible', () => {
   assert.equal(arrange(adjusted, 500, 960, 'open'), null);
 });
 
-test('portrait layouts reclaim hidden preview space and allow a horizontal rail', () => {
+test('layouts reclaim the space of a closed or folded reference preview', () => {
   const tree = initialTree(true, 840, 1400);
   const closed = arrange(tree, 840, 1400, 'closed');
   assert.equal(closed.boxes.dock, undefined);
   assert.equal(closed.boxes.feedback.width, 840);
   const moved = movePanel(tree, 'dock', 'stage', 'bottom');
-  const rail = arrange(moved, 840, 1400, 'rail');
-  assert.equal(rail.boxes.dock.width, 840);
-  assert.ok(rail.boxes.dock.height < arrange(moved, 840, 1400, 'open').boxes.dock.height);
-  assert.equal(rail.dividers.length, 1);
+  const folded = arrange(moved, 840, 1400, 'closed');
+  assert.equal(folded.boxes.dock, undefined);
+  assert.equal(folded.dividers.length, 1);
+  assert.ok(folded.boxes.stage.height > arrange(moved, 840, 1400, 'open').boxes.stage.height);
+  const side = arrange(start, 1600, 960, 'closed');
+  assert.equal(side.boxes.stage.width + side.boxes.feedback.width + 6, 1600);
 });
 
 test('saved layouts require valid ratios, one stage, one preview and every tab exactly once', () => {

@@ -70,8 +70,8 @@ function Lane({ track, frame, change, seek }: { track: CompareTrack; frame: numb
   </div>;
 }
 
-export function CompareRangesPanel({ tracks, frame, change, reset, seek, waiting }: {
-  tracks: CompareTrack[]; frame: number; change: Change; reset: () => void; seek: (frame: number) => void; waiting: boolean;
+export function CompareRangesPanel({ tracks, frame, change, reset, seek, waiting, note = 'A 기준 재생 · 짧은 구간은 끝에서 대기' }: {
+  tracks: CompareTrack[]; frame: number; change: Change; reset: () => void; seek: (frame: number) => void; waiting: boolean; note?: string;
 }) {
   const base = tracks[0].range.start;
   return <section className="cut-panel" aria-label="비교 구간">
@@ -79,7 +79,7 @@ export function CompareRangesPanel({ tracks, frame, change, reset, seek, waiting
       <strong>비교 구간</strong>
       <span>양끝으로 길이 조절 · 가운데로 이동 · 클릭해 탐색 · Shift+드래그로 다시 지정</span>
       <span className="spacer" />
-      <span>{waiting ? '영상 길이 확인 중…' : 'A 기준 재생 · 짧은 구간은 끝에서 대기'}</span>
+      <span>{waiting ? '영상 길이 확인 중…' : note}</span>
       <button className="btn ghost sm" onClick={reset}>초기화</button>
     </div>
     {tracks.map((track) => <Lane key={track.key} track={track} frame={alignedFrame(frame, base, track.range)}

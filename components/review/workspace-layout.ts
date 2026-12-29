@@ -12,7 +12,7 @@ export type Workspace = { tree: Tree | null; sketchBottom: boolean; viewBottom: 
 export const defaults: Workspace = { tree: null, sketchBottom: false, viewBottom: false };
 export type Box = { left: number; top: number; width: number; height: number };
 export type Divider = { split: Split; box: Box; start: number; length: number; min: number; max: number };
-export type DockState = 'closed' | 'rail' | 'open';
+export type DockState = 'closed' | 'open';
 const GAP = 6;
 
 export function isSplit(node: Tree): node is Split {
@@ -111,16 +111,12 @@ export function arrange(tree: Tree, width: number, height: number, dock: DockSta
   const groups: { tabs: Tab[]; box: Box }[] = [];
   const dividers: Divider[] = [];
   const boxes: Partial<Record<Area, Box>> = {};
-  function measure(node: Tree, parent: 'x' | 'y' = 'x'): { w: number; h: number; fixed?: boolean } {
+  function measure(node: Tree): { w: number; h: number } {
     if (node === 'stage') return { w: 300, h: 238 };
     if (isSlot(node)) return { w: 220, h: 176 };
-    if (node === 'dock') {
-      if (dock === 'closed') return { w: 0, h: 0 };
-      if (dock === 'rail') return { w: parent === 'x' ? 32 : 120, h: parent === 'x' ? 90 : 34, fixed: true };
-      return { w: 218, h: 142 };
-    }
+    if (node === 'dock') return dock === 'closed' ? { w: 0, h: 0 } : { w: 218, h: 142 };
     if (Array.isArray(node)) return { w: 286, h: 184 };
-    const a = measure(node.first, node.axis), b = measure(node.second, node.axis);
+    const a = measure(node.first), b = measure(node.second);
     if (!a.w || !b.w) return a.w ? a : b;
     return node.axis === 'x' ? { w: a.w + GAP + b.w, h: Math.max(a.h, b.h) }
       : { w: Math.max(a.w, b.w), h: a.h + GAP + b.h };
@@ -136,18 +132,18 @@ export function arrange(tree: Tree, width: number, height: number, dock: DockSta
       }
       return;
     }
-    const a = measure(node.first, node.axis), b = measure(node.second, node.axis);
+    const a = measure(node.first), b = measure(node.second);
     if (!a.w || !b.w) { place(a.w ? node.first : node.second, box); return; }
     const x = node.axis === 'x';
     const start = x ? box.left : box.top;
     const length = (x ? box.width : box.height) - GAP;
     const min = x ? a.w : a.h, max = length - (x ? b.w : b.h);
-    const cut = a.fixed ? min : b.fixed ? max : Math.max(min, Math.min(max, Math.round(length * node.ratio)));
+    const cut = Math.max(min, Math.min(max, Math.round(length * node.ratio)));
     const slice = (offset: number, size: number) => x
       ? { ...box, left: start + offset, width: size } : { ...box, top: start + offset, height: size };
     place(node.first, slice(0, cut));
     place(node.second, slice(cut + GAP, length - cut));
-    if (!a.fixed && !b.fixed) dividers.push({ split: node, box: slice(cut, GAP), start, length, min, max });
+    dividers.push({ split: node, box: slice(cut, GAP), start, length, min, max });
   }
   const min = measure(tree);
   if (min.w > width || min.h > height) return null;
