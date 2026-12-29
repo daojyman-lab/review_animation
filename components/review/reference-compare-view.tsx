@@ -6,7 +6,8 @@ import * as I from '../icons';
 import { limitFrame } from './compare-ranges';
 import { CompareRangesPanel } from './compare-ranges-panel';
 import { layoutOf } from './draw-toolbar';
-import { clockLength, REF_SLOTS, refTracks, setPane, type RefsPlayback, type RefsView } from './reference-compare';
+import { clipSegments, clockLength, REF_SLOTS, refTracks, setPane, type RefsPlayback, type RefsView } from './reference-compare';
+import { Timeline } from './timeline';
 import { ReferenceDropTargets, RefPane, referenceOption } from './references';
 
 const SPEEDS = [0.1, 0.25, 0.5, 1, 1.5, 2];
@@ -56,6 +57,7 @@ export function ReferenceCompare({ view, references, clips, versions, token, dur
   const waiting = items.filter((item) => item?.kind === 'video' || item?.kind === 'youtube').length > tracks.length;
   const length = clockLength(tracks);
   const last = Math.max(0, length - 1);
+  const segments = clipSegments(tracks, view.ids, versions);
   const shown = length ? Math.min(frame, last) : frame;
 
   function move(next: number) {
@@ -169,8 +171,9 @@ export function ReferenceCompare({ view, references, clips, versions, token, dur
       }}
       reset={() => { onTouch(); setPlaying(false); onChange({ ...view, cuts: view.ids.map(() => null) }); move(0); }}
       seek={(target) => seek(target - tracks[0].range.start)} />}
-    <input className="ref-compare-scrub" type="range" aria-label="레퍼런스 비교 재생 위치" min={0} max={last} value={shown} disabled={length < 2}
-      onChange={(event) => seek(Number(event.target.value))} />
+    <Timeline disabled={length < 2} frameCount={length} frame={shown} onSeek={seek} range={null} markers={[]} editing={false}
+      segments={segments} segmentRow={segments.length > 0} selectedMotion={null}
+      onSelectMotion={(motionId) => { const target = segments.find((segment) => segment.motionId === motionId); if (target) seek(target.start); }} />
     <div className="transport">
       <button className="btn ghost icon jump-end" disabled={length < 2} onClick={() => seek(0)} title="처음으로 (Home)"><I.ToStart size={15} /></button>
       <button className="btn ghost icon" disabled={length < 2} onClick={() => seek(shown - 1)} title="이전 프레임 (←)"><I.StepBack size={15} /></button>

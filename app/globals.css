@@ -648,11 +648,11 @@ details.hint > summary { cursor: pointer; }
 
 /* A reference in the main pane: covers the work screen, which keeps its frame and zoom underneath. */
 .ref-compare { position: absolute; inset: 0; z-index: 6; display: flex; flex-direction: column; min-height: 0; background: var(--bg-2); }
+.ref-compare .timeline { flex: none; }
 .ref-compare .stage.split { flex: 1; height: auto; min-height: 0; }
 .ref-compare .ref-compare-pick { flex: 0 1 auto !important; min-width: 0; max-width: 220px; height: 26px; text-overflow: ellipsis; }
 .ref-compare .viewport-label .btn { height: 26px; }
 .ref-compare .slot-empty { margin: 44px 10px 10px; }
-.ref-compare-scrub { flex: none; margin: 8px 14px 0; accent-color: var(--accent); cursor: pointer; }
 .ref-compare .play:disabled { opacity: .4; cursor: default; }
 .ref-slot-name { color: var(--accent); }
 .ref-slot-name[data-slot="B"] { color: #44d2b0; }
