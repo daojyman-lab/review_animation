@@ -118,15 +118,28 @@ export function LayoutIcon({ id, size = 26 }: { id: LayoutId; size?: number }) {
   </span>;
 }
 
-export function LayoutPicker({ value, onChange, open, onOpen }: { value: LayoutId; onChange: (id: LayoutId) => void; open: boolean; onOpen: (open: boolean) => void }) {
+export function LayoutPicker({ value, onChange, refsOnly, onRefs, open, onOpen }: {
+  value: LayoutId; onChange: (id: LayoutId) => void; open: boolean; onOpen: (open: boolean) => void;
+  /** The screen currently shows only references. */
+  refsOnly: boolean;
+  /** Split the screen into references only; missing when the work has none. */
+  onRefs?: (id: LayoutId) => void;
+}) {
   return <div className="rel" onClick={(event) => event.stopPropagation()}>
     <button className={`btn sm${value !== '1' ? ' active' : ''}`} onClick={() => onOpen(!open)} title="화면 분할 (A/B 비교)">
-      <LayoutIcon id={value} size={18} />화면 분할<I.ChevronDown size={12} />
+      <LayoutIcon id={value} size={18} />{refsOnly ? '레퍼런스 비교' : '화면 분할'}<I.ChevronDown size={12} />
     </button>
     {open && <div className="menu layout-menu" style={{ right: 0, top: 36 }}>
       <div className="layout-menu-title">화면 분할 레이아웃</div>
       <div className="layout-grid">
-        {LAYOUTS.map((item) => <button key={item.id} className={`layout-option${item.id === value ? ' active' : ''}`} title={item.label} onClick={() => { onChange(item.id); onOpen(false); }}>
+        {LAYOUTS.map((item) => <button key={item.id} className={`layout-option${!refsOnly && item.id === value ? ' active' : ''}`} title={item.label} onClick={() => { onChange(item.id); onOpen(false); }}>
+          <LayoutIcon id={item.id} />
+        </button>)}
+      </div>
+      <div className="layout-menu-title">레퍼런스끼리만 비교</div>
+      <div className="layout-grid">
+        {LAYOUTS.filter((item) => item.panes > 1).map((item) => <button key={item.id} disabled={!onRefs} className={`layout-option refs${refsOnly && item.id === value ? ' active' : ''}`}
+          title={onRefs ? '레퍼런스만 · ' + item.label : '먼저 레퍼런스를 추가하세요'} aria-label={'레퍼런스만 ' + item.label} onClick={() => { onRefs?.(item.id); onOpen(false); }}>
           <LayoutIcon id={item.id} />
         </button>)}
       </div>

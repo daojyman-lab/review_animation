@@ -4,7 +4,7 @@ import { useLayoutEffect, useState, type ReactNode } from 'react';
 import type { Reference, Version } from '@/lib/types';
 import { Image, X } from '../icons';
 import { readLocal, writeLocal } from './reference-preferences';
-import { REFERENCE_DRAG, RefPane } from './references';
+import { REFERENCE_DRAG, referenceOption, RefPane } from './references';
 import { isSlot, type Box, type Slot } from './workspace-layout';
 
 // Layouts are reused across works. A viewer's content belongs to this work and user only.
@@ -53,12 +53,7 @@ export function ReferenceSlot({ id, box, number, handle, references, versions, s
       <select className="select sm" aria-label={label + ' 선택'} title={item?.title ?? '레퍼런스 선택'}
         value={item?.id ?? ''} onChange={event => onSelect(event.target.value)}>
         <option value="">{item ? '패널 비우기' : '레퍼런스 선택'}</option>
-        {references.map(ref => {
-          const version = versions.find(v => v.id === ref.versionId);
-          const segment = version?.segments.find(s => s.motionId === ref.motionId);
-          const scope = [version ? 'V' + version.number : '공통', ref.frame != null ? ref.frame + 'f' : segment?.name].filter(Boolean);
-          return <option key={ref.id} value={ref.id}>{ref.title} · {scope.join(' / ')}</option>;
-        })}
+        {references.map(ref => <option key={ref.id} value={ref.id}>{referenceOption(ref, versions)}</option>)}
       </select>
       {handle && <button type="button" className="btn ghost icon sm" title="패널 닫기" aria-label={label + ' 닫기'}
         onClick={onClose}><X size={15} /></button>}

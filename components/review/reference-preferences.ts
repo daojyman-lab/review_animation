@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react';
 import type { Segment, WorkPayload } from '@/lib/types';
 import { layoutOf, type LayoutId } from './draw-toolbar';
 import type { LivePane } from './live';
+import { cleanRefsView, type RefsView } from './reference-compare';
 import { readVisibility, updateVisibility, visibilityKey, visibleReferences, type Visibility } from './reference-visibility';
 
 // Storage may be blocked or full. Keep the controls usable in memory in either case.
@@ -66,6 +67,7 @@ type ReferenceScreen = {
   refsTab: boolean;
   layout: LayoutId;
   panes: LivePane[];
+  refsView?: RefsView | null;
 };
 
 export function rememberReferenceScreen(data: WorkPayload, screen: ReferenceScreen) {
@@ -87,6 +89,8 @@ export function readReferenceScreen(data: WorkPayload) {
       (pane.viewId === null || item.views.some((view) => view.id === pane.viewId)));
   const panes = Array.isArray(saved.panes) && saved.panes.length === layout.panes - 1 && saved.panes.every(validPane)
     ? saved.panes : [];
+  const refsLayout = layoutOf(saved.refsView?.layout ?? '1');
+  const refs = cleanRefsView(saved.refsView, refsLayout.panes, (id) => data.references.some((item) => item.id === id));
   return {
     version,
     viewId: version.views.find((view) => view.id === saved.viewId)?.id ?? null,
@@ -95,5 +99,6 @@ export function readReferenceScreen(data: WorkPayload) {
     refsTab: saved.refsTab === true,
     layout: layout.id,
     panes,
+    refsView: refs && { layout: refsLayout.id, ...refs },
   };
 }

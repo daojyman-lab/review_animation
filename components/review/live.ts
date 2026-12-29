@@ -5,6 +5,7 @@ import type { Stroke } from '@/lib/types';
 import { withShare } from '../api';
 import type { CompareCuts } from './compare-ranges';
 import type { LayoutId } from './draw-toolbar';
+import type { RefsPlayback, RefsView } from './reference-compare';
 
 export type LiveMember = { id: string; name: string; presenter: boolean; guest: boolean };
 
@@ -20,6 +21,8 @@ export type LiveState = {
   layout?: LayoutId;
   extra?: LivePane[];
   cuts?: CompareCuts | null;
+  /** Set while the presenter compares references without the work video. Older clients omit it. */
+  refs?: (RefsView & RefsPlayback) | null;
   motion: string | null;
   frame: number;
   playing: boolean;
