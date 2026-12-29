@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cleanRefsView, clipId, clipView, clockLength, refTracks, resizePanes, setPane } from '../components/review/reference-compare.ts';
+import { cleanRefsView, clipId, clipSegments, clipView, clockLength, refTracks, resizePanes, setPane } from '../components/review/reference-compare.ts';
 import { alignedFrame } from '../components/review/compare-ranges.ts';
 
 const refs = [
@@ -46,4 +46,12 @@ test('stored screens drop deleted references and reject broken shapes', () => {
   assert.equal(cleanRefsView({ ids: ['a'] }, 2, known), null);
   assert.equal(cleanRefsView({ ids: ['a'] }, 1, known), null);
   assert.equal(cleanRefsView(null, 2, known), null);
+});
+
+test('motions of a work clip line up with the shared clock', () => {
+  const versions = [{ views: [{ id: 'v1', offset: 10 }], segments: [
+    { motionId: 'm1', start: 0, end: 14 }, { motionId: 'm2', start: 15, end: 40 }, { motionId: 'm3', start: 60, end: 70 }] }];
+  const tracks = [{ slot: 'A', range: { start: 0, end: 99 } }, { slot: 'B', range: { start: 2, end: 25 } }];
+  assert.deepEqual(clipSegments(tracks, ['a', clipId('v1')], versions).map(s => [s.motionId, s.start, s.end]), [['m1', 0, 2], ['m2', 3, 23]]);
+  assert.deepEqual(clipSegments(tracks, ['a', 'b'], versions), []);
 });

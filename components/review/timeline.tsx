@@ -24,13 +24,15 @@ type Props = {
   onFeedbackRange?: (start: number, end: number) => void;
   range: { start: number; end: number } | null;
   badges?: Record<string, number>;
+  /** Hide the motion row when nothing on screen has motions. */
+  segmentRow?: boolean;
 };
 
 const LABEL_STEPS = [1, 2, 5, 10, 15, 30, 60, 90, 150, 300, 600];
 
 // The scale changes with the duration or pane width, never with the playhead.
-const Ruler = memo(function Ruler({ count, labelStep }: { count: number; labelStep: number }) {
-  const minorStep = count <= 160 ? 1 : Math.max(1, labelStep / 5);
+const Ruler = memo(function Ruler({ count, labelStep, everyFrame }: { count: number; labelStep: number; everyFrame: boolean }) {
+  const minorStep = everyFrame ? 1 : Math.max(1, labelStep / 5);
   const ticks: number[] = [];
   for (let value = 0; value <= count; value += minorStep) ticks.push(value);
   return <>
@@ -41,7 +43,6 @@ const Ruler = memo(function Ruler({ count, labelStep }: { count: number; labelSt
 });
 
 const Cells = memo(function Cells({ count }: { count: number }) {
-  if (count > 240) return null;
   return Array.from({ length: count }, (_, index) =>
     <span key={index} className="cell" style={{ left: `${index / count * 100}%`, width: `${100 / count}%` }} />);
 });
@@ -63,19 +64,24 @@ function trackPointer(target: HTMLDivElement, id: number, update: (event: Pointe
   target.addEventListener('lostpointercapture', stop);
 }
 
-export function Timeline({ disabled, frameCount, frame, onSeek, segments, selectedMotion, onSelectMotion, editing, onEditStart, onSegmentsChange, markers, onMarker, feedbackRange, onFeedbackRange, range, badges = {} }: Props) {
+export function Timeline({ disabled, frameCount, frame, onSeek, segments, selectedMotion, onSelectMotion, editing, onEditStart, onSegmentsChange, markers, onMarker, feedbackRange, onFeedbackRange, range, badges = {}, segmentRow: showSegments = true }: Props) {
   const lane = useRef<HTMLDivElement>(null);
   const segmentRow = useRef<HTMLDivElement>(null);
   const count = Math.max(1, frameCount);
   const pct = (value: number) => `${(value / count) * 100}%`;
   const [labelCount, setLabelCount] = useState(14);
+  // Long clips keep single-frame marks as long as each frame has room on screen.
+  const [frameRoom, setFrameRoom] = useState({ ticks: count <= 160, cells: count <= 240 });
   useEffect(() => {
     const observer = new ResizeObserver(([entry]) => {
-      setLabelCount(Math.min(14, Math.max(2, Math.floor(entry.contentRect.width / 42))));
+      const { width } = entry.contentRect;
+      setLabelCount(Math.min(14, Math.max(2, Math.floor(width / 42))));
+      const next = { ticks: count <= 160 || width / count >= 4, cells: count <= 240 || width / count >= 1.5 };
+      setFrameRoom((prev) => prev.ticks === next.ticks && prev.cells === next.cells ? prev : next);
     });
     if (lane.current) observer.observe(lane.current);
     return () => observer.disconnect();
-  }, []);
+  }, [count]);
   const labelStep = LABEL_STEPS.find((step) => count / step <= labelCount) ?? 600;
 
   function scrub(event: ReactPointerEvent<HTMLDivElement>) {
@@ -118,9 +124,9 @@ export function Timeline({ disabled, frameCount, frame, onSeek, segments, select
   return <div className="timeline" inert={disabled}>
     <div className="tl-row">
       <div className="tl-label" />
-      <div className="tl-lane" ref={lane}>
+      <div className="tl-lane">
         <div className="tl-ruler" onPointerDown={scrub}>
-          <Ruler count={count} labelStep={labelStep} />
+          <Ruler count={count} labelStep={labelStep} everyFrame={frameRoom.ticks} />
           {range && <span className="range" style={{ left: pct(range.start), width: pct(range.end - range.start + 1) }} />}
         </div>
         <div className="playhead" style={{ left: `calc(${pct(frame)} + ${50 / count}%)` }} />
@@ -128,9 +134,10 @@ export function Timeline({ disabled, frameCount, frame, onSeek, segments, select
     </div>
     <div className="tl-row">
       <div className="tl-label">프레임</div>
-      <div className="tl-lane">
+      {/* Measure this row: short windows hide the ruler and motion rows. */}
+      <div className="tl-lane" ref={lane}>
         <div className="tl-frames" onPointerDown={scrub} title={onFeedbackRange ? 'Shift+드래그로 피드백 범위 선택' : undefined}>
-          <Cells count={count} />
+          {frameRoom.cells && <Cells count={count} />}
           {markers.map((marker) => marker.endFrame != null && <span key={'range-' + marker.id} className={`feedback-band${marker.done ? ' done' : ''}`}
             style={{ left: pct(marker.frame), width: pct(marker.endFrame - marker.frame + 1) }} />)}
           {feedbackRange && <span className="feedback-band draft" style={{ left: pct(feedbackRange.start), width: pct(feedbackRange.end - feedbackRange.start + 1) }} />}
@@ -146,7 +153,7 @@ export function Timeline({ disabled, frameCount, frame, onSeek, segments, select
         <div className="playhead" style={{ left: `calc(${pct(frame)} + ${50 / count}%)` }} />
       </div>
     </div>
-    <div className="tl-row">
+    {showSegments && <div className="tl-row">
       <div className="tl-label">동작 구간</div>
       <div className="tl-lane">
         <div ref={segmentRow} className={`tl-segments${editing ? ' editing' : ''}`}>
@@ -174,6 +181,6 @@ export function Timeline({ disabled, frameCount, frame, onSeek, segments, select
         </div>
         <div className="playhead" style={{ left: `calc(${pct(frame)} + ${50 / count}%)` }} />
       </div>
-    </div>
+    </div>}
   </div>;
 }

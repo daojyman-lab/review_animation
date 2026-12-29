@@ -1,6 +1,6 @@
 import { fitRange, referenceBounds, type CompareTrack, type FrameRange } from './compare-ranges.ts';
 import type { LayoutId } from './draw-toolbar';
-import type { Reference } from '../../lib/types';
+import type { Reference, Segment, Version } from '../../lib/types';
 
 /** A split screen whose main pane shows a reference. The other panes hold references or work clips. */
 export type RefsView = {
@@ -48,6 +48,22 @@ export function refTracks(view: RefsView, references: Pick<Reference, 'id' | 'ki
 /** The longest range sets the length. Shorter clips wait on their last frame, then all restart together. */
 export function clockLength(tracks: Pick<CompareTrack, 'range'>[]) {
   return Math.max(0, ...tracks.map(({ range }) => range.end - range.start + 1));
+}
+
+/** Motions of the first work clip on screen, moved onto the shared clock. */
+export function clipSegments(tracks: CompareTrack[], ids: (string | null)[], versions: Pick<Version, 'segments' | 'views'>[]): Segment[] {
+  for (const track of tracks) {
+    const viewId = clipView(ids[REF_SLOTS.indexOf(track.slot)] ?? '');
+    const version = viewId ? versions.find((item) => item.views.some((view) => view.id === viewId)) : null;
+    if (!version) continue;
+    const origin = version.views.find((view) => view.id === viewId)!.offset + track.range.start;
+    const last = track.range.end - track.range.start;
+    return version.segments.flatMap((segment) => {
+      const start = Math.max(0, segment.start - origin), end = Math.min(last, segment.end - origin);
+      return start <= end ? [{ ...segment, start, end }] : [];
+    });
+  }
+  return [];
 }
 
 /** Validate a stored or received screen. A deleted reference leaves its pane empty. */
