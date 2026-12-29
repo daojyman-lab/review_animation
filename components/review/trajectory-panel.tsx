@@ -106,7 +106,7 @@ export function TrajectoryPanel({ view, layers, canEdit, hidden, onToggle, range
             {canEdit && !edit && <>
               <button className="btn ghost icon sm" title="점 찍기·고치기" onClick={() => onStartEdit(layer)}><I.Pen size={13} /></button>
               <button className="btn ghost icon sm" title="이름 바꾸기" onClick={() => { const value = prompt('궤적 이름', layer.name); if (value?.trim()) onUpdate(layer, { name: value.trim() }); }}>Aa</button>
-              <button className="btn ghost icon sm" title="삭제" onClick={() => { if (confirm(`'${layer.name}' 궤적을 삭제할까요?`)) onDelete(layer); }}><I.Trash size={13} /></button>
+              <button className="btn ghost icon sm quiet-danger" title="삭제" onClick={() => { if (confirm(`'${layer.name}' 궤적을 삭제할까요?`)) onDelete(layer); }}><I.Trash size={13} /></button>
             </>}
           </div>;
         })}

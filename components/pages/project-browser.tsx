@@ -124,7 +124,7 @@ export function ProjectBrowser({ user, initial }: { user: { name: string; email:
               <div className="row">
                 <Link href={`/p/${projectId}/w/${work.id}`} style={{ minWidth: 0, flex: 1 }}><h3>{work.name}</h3></Link>
                 <div className="rel">
-                  <button className="btn ghost icon sm" onClick={(event) => { event.stopPropagation(); setMenu(menu === work.id ? null : work.id); }} aria-label="작업 메뉴">⋯</button>
+                  <button className="btn ghost icon sm" onClick={(event) => { event.stopPropagation(); setMenu(menu === work.id ? null : work.id); }} aria-label="작업 메뉴" title="작업 메뉴"><I.More /></button>
                   {menu === work.id && <div className="menu" style={{ right: 0, top: 30 }}>
                     <button onClick={() => setDialog({ rename: work })}><I.Pen size={14} />이름 바꾸기</button>
                     <button onClick={() => setDialog({ move: work })}><I.Folder size={14} />폴더로 옮기기</button>

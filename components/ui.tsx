@@ -12,7 +12,7 @@ export function Modal({ title, onClose, children, footer, wide }: { title: React
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
   return <div className="modal-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
-    <div className={`modal${wide ? ' wide' : ''}`} role="dialog" aria-modal="true">
+    <div className={`modal${wide ? ' wide' : ''}`} role="dialog" aria-modal="true" aria-label={typeof title === 'string' ? title : undefined}>
       <div className="modal-head"><h2>{title}</h2><span className="spacer" /><button className="btn ghost icon sm" onClick={onClose} aria-label="닫기"><X /></button></div>
       <div className="modal-body">{children}</div>
       {footer && <div className="modal-foot">{footer}</div>}
@@ -44,7 +44,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     return () => clearTimeout(timer);
   }, [toast]);
   const show = useCallback((text: string, error?: boolean) => setToast({ text, error }), []);
-  return <ToastContext.Provider value={show}>{children}{toast && <div className={`toast${toast.error ? ' error' : ''}`} role="status">{toast.text}</div>}</ToastContext.Provider>;
+  return <ToastContext.Provider value={show}>{children}{toast && <div className={`toast${toast.error ? ' error' : ''}`} role={toast.error ? 'alert' : 'status'}>{toast.text}</div>}</ToastContext.Provider>;
 }
 
 export const useToast = () => useContext(ToastContext);
