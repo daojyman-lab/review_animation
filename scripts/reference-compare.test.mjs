@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cleanRefsView, clockLength, fillPanes, refTracks, setPane } from '../components/review/reference-compare.ts';
+import { cleanRefsView, clipId, clipView, clockLength, refTracks, resizePanes, setPane } from '../components/review/reference-compare.ts';
 import { alignedFrame } from '../components/review/compare-ranges.ts';
 
 const refs = [
@@ -10,11 +10,14 @@ const refs = [
 ];
 const view = { layout: '3c', ids: ['a', 'b', 'p'], cuts: [null, null, null] };
 
-test('new panes take unused references and keep earlier choices', () => {
-  assert.deepEqual(fillPanes(['b'], ['b', 'a', 'a', 'c'], 3), ['b', 'a', 'c']);
-  assert.deepEqual(fillPanes([], ['a'], 2), ['a', null]);
-  assert.deepEqual(fillPanes(['a', 'b', 'c'], ['d'], 2), ['a', 'b']);
-  assert.deepEqual(fillPanes(['a', null], ['a', 'b'], 2), ['a', 'b']);
+test('changing the layout keeps the shown panes and their ranges', () => {
+  const cut = { start: 1, end: 4 };
+  const two = { layout: '2h', ids: ['a', clipId('v1')], cuts: [cut, null] };
+  const three = resizePanes(two, '3c', 3);
+  assert.deepEqual(three, { layout: '3c', ids: ['a', 'view:v1', null], cuts: [cut, null, null] });
+  assert.deepEqual(resizePanes(three, '2h', 2), two);
+  assert.equal(clipView(two.ids[1]), 'v1');
+  assert.equal(clipView('a'), null);
 });
 
 test('the longest range sets the clock and shorter clips hold their last frame', () => {

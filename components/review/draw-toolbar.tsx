@@ -118,32 +118,19 @@ export function LayoutIcon({ id, size = 26 }: { id: LayoutId; size?: number }) {
   </span>;
 }
 
-export function LayoutPicker({ value, onChange, refsOnly, onRefs, open, onOpen }: {
-  value: LayoutId; onChange: (id: LayoutId) => void; open: boolean; onOpen: (open: boolean) => void;
-  /** The screen currently shows only references. */
-  refsOnly: boolean;
-  /** Split the screen into references only; missing when the work has none. */
-  onRefs?: (id: LayoutId) => void;
-}) {
+export function LayoutPicker({ value, onChange, open, onOpen }: { value: LayoutId; onChange: (id: LayoutId) => void; open: boolean; onOpen: (open: boolean) => void }) {
   return <div className="rel" onClick={(event) => event.stopPropagation()}>
     <button className={`btn sm${value !== '1' ? ' active' : ''}`} onClick={() => onOpen(!open)} title="화면 분할 (A/B 비교)">
-      <LayoutIcon id={value} size={18} />{refsOnly ? '레퍼런스 비교' : '화면 분할'}<I.ChevronDown size={12} />
+      <LayoutIcon id={value} size={18} />화면 분할<I.ChevronDown size={12} />
     </button>
     {open && <div className="menu layout-menu" style={{ right: 0, top: 36 }}>
       <div className="layout-menu-title">화면 분할 레이아웃</div>
       <div className="layout-grid">
-        {LAYOUTS.map((item) => <button key={item.id} className={`layout-option${!refsOnly && item.id === value ? ' active' : ''}`} title={item.label} onClick={() => { onChange(item.id); onOpen(false); }}>
+        {LAYOUTS.map((item) => <button key={item.id} className={`layout-option${item.id === value ? ' active' : ''}`} title={item.label} onClick={() => { onChange(item.id); onOpen(false); }}>
           <LayoutIcon id={item.id} />
         </button>)}
       </div>
-      <div className="layout-menu-title">레퍼런스끼리만 비교</div>
-      <div className="layout-grid">
-        {LAYOUTS.filter((item) => item.panes > 1).map((item) => <button key={item.id} disabled={!onRefs} className={`layout-option refs${refsOnly && item.id === value ? ' active' : ''}`}
-          title={onRefs ? '레퍼런스만 · ' + item.label : '먼저 레퍼런스를 추가하세요'} aria-label={'레퍼런스만 ' + item.label} onClick={() => { onRefs?.(item.id); onOpen(false); }}>
-          <LayoutIcon id={item.id} />
-        </button>)}
-      </div>
-      <span className="hint">각 화면 왼쪽 위에서 버전과 카메라 시점을 고를 수 있어요. 재생과 프레임 이동은 모든 화면이 함께 움직입니다.</span>
+      <span className="hint">각 화면 왼쪽 위에서 버전과 카메라 시점을 고르거나, 메인을 포함한 모든 화면에 레퍼런스를 끌어 놓을 수 있어요. 재생과 프레임 이동은 모든 화면이 함께 움직입니다.</span>
     </div>}
   </div>;
 }

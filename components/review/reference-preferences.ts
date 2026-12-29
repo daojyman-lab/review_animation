@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react';
 import type { Segment, WorkPayload } from '@/lib/types';
 import { layoutOf, type LayoutId } from './draw-toolbar';
 import type { LivePane } from './live';
-import { cleanRefsView, type RefsView } from './reference-compare';
+import { cleanRefsView, clipView, type RefsView } from './reference-compare';
 import { readVisibility, updateVisibility, visibilityKey, visibleReferences, type Visibility } from './reference-visibility';
 
 // Storage may be blocked or full. Keep the controls usable in memory in either case.
@@ -90,7 +90,8 @@ export function readReferenceScreen(data: WorkPayload) {
   const panes = Array.isArray(saved.panes) && saved.panes.length === layout.panes - 1 && saved.panes.every(validPane)
     ? saved.panes : [];
   const refsLayout = layoutOf(saved.refsView?.layout ?? '1');
-  const refs = cleanRefsView(saved.refsView, refsLayout.panes, (id) => data.references.some((item) => item.id === id));
+  const refs = cleanRefsView(saved.refsView, refsLayout.panes, (id) => data.references.some((item) => item.id === id)
+    || data.versions.some((item) => item.views.some((view) => view.id === clipView(id))));
   return {
     version,
     viewId: version.views.find((view) => view.id === saved.viewId)?.id ?? null,

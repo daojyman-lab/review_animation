@@ -14,6 +14,8 @@ const SPEEDS = [0.1, 0.25, 0.5, 1, 1.5, 2];
 type Props = {
   view: RefsView;
   references: Reference[];
+  /** Work videos for the panes beside the main one, shaped like references. */
+  clips: Reference[];
   versions: Version[];
   token: string | null;
   durations: Record<string, number>;
@@ -34,8 +36,8 @@ type Props = {
   keys: RefObject<((event: KeyboardEvent) => void) | null>;
 };
 
-/** References only, side by side on one clock. It covers the paused work screen, which stays as it was. */
-export function ReferenceCompare({ view, references, versions, token, durations, onDuration, onTouch, onChange, onClosePane, onExit,
+/** A reference in the main pane, played on one clock with the panes beside it. It covers the paused work screen, which stays as it was. */
+export function ReferenceCompare({ view, references, clips, versions, token, durations, onDuration, onTouch, onChange, onClosePane, onExit,
   dragged, onPlace, paused, remote, onPlayback, keys }: Props) {
   const [frame, setFrame] = useState(0);
   const [playing, setPlaying] = useState(false);
@@ -48,8 +50,9 @@ export function ReferenceCompare({ view, references, versions, token, durations,
   const position = useRef(0);
 
   const layout = layoutOf(view.layout);
-  const items = view.ids.map((id) => references.find((ref) => ref.id === id) ?? null);
-  const tracks = refTracks(view, references, durations, FPS);
+  const sources = [...references, ...clips];
+  const items = view.ids.map((id) => sources.find((item) => item.id === id) ?? null);
+  const tracks = refTracks(view, sources, durations, FPS);
   const waiting = items.filter((item) => item?.kind === 'video' || item?.kind === 'youtube').length > tracks.length;
   const length = clockLength(tracks);
   const last = Math.max(0, length - 1);
@@ -129,7 +132,7 @@ export function ReferenceCompare({ view, references, versions, token, durations,
 
   const choose = (index: number, id: string) => { onTouch(); onChange(setPane(view, index, id || null)); };
 
-  return <div className="ref-compare" role="group" aria-label="레퍼런스끼리 비교">
+  return <div className="ref-compare" role="group" aria-label="레퍼런스 비교">
     <div className="stage split" style={{ gridTemplateAreas: layout.areas, gridTemplateColumns: layout.cols, gridTemplateRows: layout.rows }}>
       {items.map((item, index) => {
         const slot = REF_SLOTS[index];
@@ -137,11 +140,13 @@ export function ReferenceCompare({ view, references, versions, token, durations,
         const label = <>
           <span className="tag ref-slot-name" data-slot={slot}>{slot}</span>
           <select className="select sm ref-compare-pick" aria-label={slot + ' 화면 레퍼런스'} title={item?.title ?? '레퍼런스 선택'}
-            value={item?.id ?? ''} onChange={(event) => choose(index, event.target.value)}>
-            <option value="">{item ? '화면 비우기' : '레퍼런스 선택'}</option>
+            value={item?.id ?? ''} onChange={(event) => { if (event.target.value === 'work') onExit(); else choose(index, event.target.value); }}>
+            {(index > 0 || !item) && <option value="">{item ? '화면 비우기' : '레퍼런스 선택'}</option>}
+            {index === 0 && <option value="work">작업 영상으로 돌아가기</option>}
             {references.map((ref) => <option key={ref.id} value={ref.id}>{referenceOption(ref, versions)}</option>)}
+            {index > 0 && clips.map((clip) => <option key={clip.id} value={clip.id}>{clip.title}</option>)}
           </select>
-          <button className="btn sm" onClick={() => onClosePane(index)} title="이 화면 닫기" aria-label={slot + ' 화면 닫기'}><I.X size={12} /></button>
+          <button className="btn sm" onClick={() => onClosePane(index)} title={index ? '이 화면 닫기' : '작업 영상으로 돌아가기'} aria-label={slot + ' 화면 닫기'}><I.X size={12} /></button>
         </>;
         if (!item) return <div key={slot} className="viewport ref-pane" style={style}>
           <div className="viewport-label">{label}</div>
@@ -151,7 +156,7 @@ export function ReferenceCompare({ view, references, versions, token, durations,
         return <RefPane key={slot + item.id} style={style} item={item} token={token} label={label} onDuration={onDuration}
           sync={{ frame: shown, base: 0, playing: playing && !!range, rate, range }} />;
       })}
-      {dragged && <ReferenceDropTargets item={dragged} areas={layout.panes === 4 ? ['a', 'b', 'c', 'd'] : ['a', 'b', 'c'].slice(0, layout.panes)} onPlace={onPlace} />}
+      {dragged && <ReferenceDropTargets item={dragged} areas={['a', 'b', 'c', 'd'].slice(0, layout.panes)} onPlace={onPlace} />}
     </div>
     {showCuts && tracks.length > 0 && <CompareRangesPanel tracks={tracks} frame={tracks[0].range.start + shown} waiting={waiting}
       note="가장 긴 구간 기준 재생 · 짧은 구간은 끝에서 대기"

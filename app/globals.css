@@ -635,7 +635,7 @@ details.hint > summary { cursor: pointer; }
 .ref-drop-zone strong { font-size: 13px; color: #d5deff; }
 .ref-drop-zone span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; color: var(--text-2); }
 
-/* References only: covers the work screen, which keeps its frame and zoom underneath. */
+/* A reference in the main pane: covers the work screen, which keeps its frame and zoom underneath. */
 .ref-compare { position: absolute; inset: 0; z-index: 6; display: flex; flex-direction: column; min-height: 0; background: var(--bg-2); }
 .ref-compare .stage.split { flex: 1; height: auto; min-height: 0; }
 .ref-compare .ref-compare-pick { flex: 0 1 auto !important; min-width: 0; max-width: 220px; height: 26px; text-overflow: ellipsis; }
@@ -647,5 +647,3 @@ details.hint > summary { cursor: pointer; }
 .ref-slot-name[data-slot="B"] { color: #44d2b0; }
 .ref-slot-name[data-slot="C"] { color: #e6ac65; }
 .ref-slot-name[data-slot="D"] { color: #d593fc; }
-.layout-menu .layout-option.refs .layout-icon i { background: #44a08a; }
-.layout-menu .layout-option:disabled { opacity: .4; cursor: default; }
