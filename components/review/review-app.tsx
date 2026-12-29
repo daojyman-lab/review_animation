@@ -1288,7 +1288,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
     {compact ? <>
       {version && !customizing && <button className="btn ghost icon" aria-label={expanded ? '패널 열기' : '영상 크게 보기'} aria-pressed={expanded}
         onClick={() => setExpanded(!expanded)}>{expanded ? <I.Collapse size={19} /> : <I.Expand size={19} />}</button>}
-      <button className="btn ghost icon review-more" onClick={() => setMenu('more')} aria-label="더보기">⋯</button>
+      <button className="btn ghost icon review-more" onClick={() => setMenu('more')} aria-label="더보기" title="더보기"><I.More /></button>
       {(menu === 'more' || menu === 'live' || menu === 'status') && <Modal title={data.work.name} onClose={() => setMenu(null)}>
         <div className="mobile-actions" onClick={(event) => event.stopPropagation()}>
           {versionActions}
@@ -1298,7 +1298,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
     </> : <>
       {versionActions}
     {perms.member && version && <div className="rel">
-      <button className="btn ghost icon sm" onClick={() => setMenu(menu === 'more' ? null : 'more')} aria-label="더보기">⋯</button>
+      <button className="btn ghost icon sm" onClick={() => setMenu(menu === 'more' ? null : 'more')} aria-label="더보기" title="더보기"><I.More /></button>
       {menu === 'more' && <div className="menu" style={{ right: 0, top: 36 }}>{moreItems}</div>}
     </div>}
     {!perms.member && <button className="btn ghost icon sm" onClick={() => setDialog('help')} title="단축키"><I.Keyboard size={14} /></button>}
@@ -1490,7 +1490,7 @@ export function ReviewApp({ workId, shareToken = null, back, headerExtra }: Prop
             {workspace.grip('dock', '레퍼런스 미리보기 이동')}
             <I.Image size={13} /><span>레퍼런스 {dockRefs.length}</span>
             <span className="spacer" />
-            <button className="btn ghost icon sm" onClick={() => setDockOpen(false)} title="레퍼런스 패널 접기" aria-label="레퍼런스 패널 접기"><I.ChevronRight size={14} /></button>
+            <button className="side-fold" onClick={() => setDockOpen(false)} title="레퍼런스 패널 접기" aria-label="레퍼런스 패널 접기"><I.ChevronRight size={14} /></button>
           </div>
           {!!poseFrames.length && <div className="row pose-navigation">
             <button className="btn sm icon" title="이전 포즈 프레임" aria-label="이전 포즈 프레임" disabled={frame <= poseFrames[0]}

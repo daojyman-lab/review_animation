@@ -214,7 +214,7 @@ function Message({ item, data, onEdit, onDelete, onToggleDone, replyCount, child
       <span className="spacer" />
       {!draft && canEdit && <button className="btn ghost icon sm" title={label + ' 수정'} aria-label={label + ' 수정'}
         onClick={(event) => { event.stopPropagation(); setDraft({ original: item, text: item.text }); }}><Pen size={13} /></button>}
-      {!draft && canDelete && <button className="btn ghost icon sm" title={label + ' 삭제'} aria-label={label + ' 삭제'}
+      {!draft && canDelete && <button className="btn ghost icon sm quiet-danger" title={label + ' 삭제'} aria-label={label + ' 삭제'}
         onClick={(event) => { event.stopPropagation(); if (confirm(question)) onDelete(item); }}><Trash size={13} /></button>}
     </div>
     {children}

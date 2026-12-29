@@ -1,7 +1,7 @@
 // node --experimental-strip-types --test scripts/reference-visibility.test.mjs
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { readVisibility, updateVisibility, visibilityKey, visibleReferences } from '../components/review/reference-visibility.ts';
+import { hasPreview, readVisibility, updateVisibility, visibilityKey, visibleReferences } from '../components/review/reference-visibility.ts';
 
 const versions = [{ id: 'v1' }, { id: 'v2' }];
 const refs = [
@@ -57,4 +57,20 @@ test('legacy settings preserve hides on conflict until the next explicit choice'
   stored[visibilityKey('work')] = updateVisibility(refs, choices, 'common', true);
   assert.equal(readVisibility('work', versions, read).common, true);
   assert.deepEqual(readVisibility('another-work', versions, read), {});
+});
+
+test('the panel has a preview only for something it can actually show', () => {
+  const blocked = { id: 'blocked', kind: 'link', embeddable: false };
+  const page = { id: 'page', kind: 'link', embeddable: true };
+  const clip = { id: 'clip', kind: 'video', motionId: 'run' };
+  const pose = { id: 'pose', kind: 'image', versionId: 'v1', frame: 0 };
+  const run = { motionId: 'run', mergedFrom: [] };
+  assert.equal(hasPreview([], 'v1', null, {}), false);
+  assert.equal(hasPreview([blocked], 'v1', null, {}), false);
+  assert.equal(hasPreview([blocked, page], 'v1', null, {}), true);
+  assert.equal(hasPreview([blocked, clip], 'v1', null, {}), false);
+  assert.equal(hasPreview([blocked, clip], 'v1', run, {}), true);
+  assert.equal(hasPreview([clip], 'v1', run, { clip: false }), false);
+  assert.equal(hasPreview([pose], 'v1', null, {}), true);
+  assert.equal(hasPreview([pose], 'v2', null, {}), false);
 });

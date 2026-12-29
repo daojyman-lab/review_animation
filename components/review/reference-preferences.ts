@@ -5,7 +5,7 @@ import type { Segment, WorkPayload } from '@/lib/types';
 import { layoutOf, type LayoutId } from './draw-toolbar';
 import type { LivePane } from './live';
 import { cleanRefsView, clipView, type RefsView } from './reference-compare';
-import { readVisibility, updateVisibility, visibilityKey, visibleReferences, type Visibility } from './reference-visibility';
+import { hasPreview, readVisibility, updateVisibility, visibilityKey, visibleReferences, type Visibility } from './reference-visibility';
 
 // Storage may be blocked or full. Keep the controls usable in memory in either case.
 export function readLocal(key: string) {
@@ -30,15 +30,16 @@ export function useReferenceDock(data: WorkPayload | null, versionId: string | n
   const dockKey = key && versionId ? `${key}:dock:${versionId}` : '';
   const storedOpen = useMemo(() => {
     const open = dockKey && readJSON(dockKey)?.open;
-    return typeof open === 'boolean' ? open : !dockKey || readLocal('fr_ref_dock') !== '0';
+    return typeof open === 'boolean' ? open : dockKey && readLocal('fr_ref_dock') === '0' ? false : null;
   }, [dockKey]);
   const [openByDock, setOpenByDock] = useState<Record<string, boolean>>({});
-  const dockOpen = openByDock[dockKey] ?? storedOpen;
 
   const stored = useMemo(() => data?.references.length ? readVisibility(key, data.versions, readJSON) : {}, [key, data]);
   const [choices, setChoices] = useState<Record<string, Visibility>>({});
   const overrides = choices[key] ?? stored;
   const visibleRefs = visibleReferences(data?.references ?? [], versionId, selected, overrides, frame);
+  // Until the user folds or opens the panel, it opens only when it has something to show.
+  const dockOpen = openByDock[dockKey] ?? storedOpen ?? hasPreview(data?.references ?? [], versionId, selected, overrides);
 
   function setDockOpen(open: boolean) {
     if (!dockKey) return;

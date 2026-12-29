@@ -6,7 +6,7 @@ import { useRef, useState } from 'react';
 import type { ProjectCard } from '@/lib/projects';
 import { api, timeAgo } from '../api';
 import { Modal, useAction } from '../ui';
-import { Film, Pen, Plus, Trash, Users } from '../icons';
+import { Film, More, Pen, Plus, Trash, Users } from '../icons';
 import { DeleteProjectDialog, ProjectNameForm } from './project-actions';
 import { TopBar } from './top-bar';
 
@@ -68,7 +68,7 @@ function Card({ project }: { project: ProjectCard }) {
       onBlur={(event) => { if (action === 'menu' && !event.currentTarget.contains(event.relatedTarget)) setAction(null); }}
       onKeyDown={(event) => { if (event.key === 'Escape') close(); }}>
       <button ref={trigger} className="btn ghost icon" title="프로젝트 메뉴" aria-label={`${project.name} 프로젝트 메뉴`}
-        aria-expanded={action === 'menu'} onClick={() => setAction(action === 'menu' ? null : 'menu')}>⋯</button>
+        aria-expanded={action === 'menu'} onClick={() => setAction(action === 'menu' ? null : 'menu')}><More /></button>
       {action === 'menu' && <div className="menu" style={{ right: 0, bottom: 36 }}>
         <button onClick={() => setAction('rename')}><Pen size={14} />이름 바꾸기</button>
         {project.owned && <><hr /><button style={{ color: 'var(--danger)' }} onClick={() => setAction('delete')}><Trash size={14} />프로젝트 삭제</button></>}

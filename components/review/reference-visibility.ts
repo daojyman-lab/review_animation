@@ -40,3 +40,10 @@ export function visibleReferences(items: Reference[], versionId: string | null, 
     return overrides[item.id] ?? (!item.motionId || item.motionId === selected?.motionId || selected?.mergedFrom.includes(item.motionId));
   });
 }
+
+/** True when the panel has a picture, video or page to show. Blocked links have no preview.
+ * Poses count on every frame of their version, so stepping through frames never folds the panel. */
+export function hasPreview(items: Reference[], versionId: string | null, selected: Segment | null, overrides: Visibility) {
+  return items.some((item) => (item.kind !== 'link' || item.embeddable)
+    && visibleReferences([item], versionId, selected, overrides, item.frame ?? undefined).length > 0);
+}

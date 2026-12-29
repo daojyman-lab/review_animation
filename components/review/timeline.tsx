@@ -154,7 +154,7 @@ export function Timeline({ disabled, frameCount, frame, onSeek, segments, select
             const color = SEGMENT_COLORS[segment.color % SEGMENT_COLORS.length];
             const selected = selectedMotion === segment.motionId;
             return <div key={segment.motionId} className={`seg${selected ? ' selected' : ''}`}
-              style={{ left: pct(segment.start), width: `calc(${pct(segment.end - segment.start + 1)} - 2px)`, background: `linear-gradient(180deg, ${color}, ${color}cc)` }}
+              style={{ left: pct(segment.start), width: `calc(${pct(segment.end - segment.start + 1)} - 2px)`, background: color }}
               onPointerDown={editing ? (event) => beginDrag(event, index, 'move') : undefined}
               onClick={editing ? undefined : () => onSelectMotion(selected ? null : segment.motionId)}
               title={`${segment.name} · ${rangeLabel(segment)}${editing ? ' · 끌어서 구간 이동' : ''}`}>

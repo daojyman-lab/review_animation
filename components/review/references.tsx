@@ -389,7 +389,7 @@ export function RefCard({ item, onClose, token, scopeLabel, dragHandle, dropTarg
     <div className="ref-card-head">
       <div className="ref-card-title" {...dragHandle} title={dragHandle ? '메인 화면으로 끌어서 보거나 카드 순서 변경' : undefined}>
         {icon}<span title={item.title}>{item.title}</span>
-        {dragHandle && <span className="drag-grip"><DragGrip />끌어서 보기</span>}
+        {dragHandle && <span className="drag-grip"><DragGrip /></span>}
       </div>
       <a className="btn ghost icon sm" href={href} target="_blank" rel="noreferrer" title="새 탭에서 열기"><External size={13} /></a>
       {onClose && <button className="btn ghost icon sm" onClick={onClose} title="패널 닫기"><X size={13} /></button>}
@@ -606,7 +606,7 @@ export function ReferencesPanel({ references, frame, onGoToPose, segments, versi
             : <span className="drag-grip" title={canEdit ? '작업 화면으로 끌어서 보거나 목록 안에서 순서 바꾸기' : '작업 화면으로 끌어서 보기'}><DragGrip /></span>)}
           <span className="ref-icon">{item.kind === 'image' ? <img src={withShare(item.url, token)} alt={item.title} title="Ctrl+C로 포즈 복사" tabIndex={0} loading="lazy" draggable={false} /> : item.kind === 'youtube' ? <Youtube size={16} /> : item.kind === 'video' ? <Film size={16} /> : <Globe size={16} />}</span>
           <div style={{ minWidth: 0, flex: 1 }}>
-            <div style={{ fontSize: 13, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={item.title}>{item.title}</div>
+            <div className="ref-list-title" title={item.title}>{item.title}</div>
             <div className="hint">{versionId !== 'all' && <span className={`ref-ver${item.versionId ? '' : ' common'}`}>{versionName(item.versionId)}</span>}
               {item.frame == null ? (item.motionId ? list.segmentOf(item)?.name ?? '이전 구간' : '작업 전체') : item.versionId === currentVersionId
                 ? <button className="frame-tag pose-jump" title="포즈 프레임으로 이동" onClick={() => onGoToPose(item.frame!)}>{item.frame}f</button>
@@ -628,7 +628,7 @@ export function ReferencesPanel({ references, frame, onGoToPose, segments, versi
             ? <button className="btn sm" onClick={() => onGoToPose(item.frame!)}>이동</button>
             : <button className={`btn sm${hidden.has(item.id) ? '' : ' active'}`} onClick={() => onToggleHidden(item.id)} title="옆 패널에 띄우기">{hidden.has(item.id) ? '띄우기' : '표시 중'}</button>}
           {canEdit && <button className={`btn ghost icon sm${editing === item.id ? ' active' : ''}`} title="편집" aria-label="편집" onClick={() => setEditing(editing === item.id ? null : item.id)}><Pen size={13} /></button>}
-          {canEdit && <button className="btn ghost icon sm" title="삭제" onClick={() => { if (confirm('레퍼런스를 삭제할까요?')) onDelete(item); }}><Trash size={13} /></button>}
+          {canEdit && <button className="btn ghost icon sm quiet-danger" title="삭제" onClick={() => { if (confirm('레퍼런스를 삭제할까요?')) onDelete(item); }}><Trash size={13} /></button>}
         </div>
         {editing === item.id && <RefEditor item={item} versions={versions} segments={segments} currentVersionId={currentVersionId}
           onCancel={() => setEditing(null)} onSave={async (patch) => { if (await onEdit(item, patch)) setEditing(null); }}
